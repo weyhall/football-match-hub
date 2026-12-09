@@ -319,9 +319,19 @@ async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 8000) {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     ...(init.headers || {}),
   }
-  const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res.json()
+  const started = Date.now()
+  try {
+    const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })
+    if (!res.ok) {
+      const body = (await res.text().catch(() => '')).slice(0, 200)
+      throw new Error(`HTTP ${res.status} ${body}`)
+    }
+    return await res.json()
+  } catch (err) {
+    // 关键：保留上游失败的具体原因，避免全局空 catch 吞掉
+    console.error(`[upstream] ${url} failed after ${Date.now() - started}ms:`, err?.name, err?.message)
+    throw err
+  }
 }
 
 async function consumeApiFootballQuota(env) {
@@ -533,48 +543,76 @@ async function handleLiveScoreboard(env, url) {
     if (cached) return json({ ...cached, cached: true })
   }
 
+  // ESPN 的 Akamai 会封锁 Cloudflare Worker 出口 IP（实测 403）。
+  // 一旦确认被封，在 KV 里记 1 小时，期间直接跳过 ESPN，避免每次请求都白打 403。
+  const blockedKey = 'upstream:espn:blocked'
+  let espnBlocked = false
+  try {
+    espnBlocked = Boolean(await env.USERS_KV?.get(blockedKey, 'json'))
+  } catch (_) { /* KV 不可用时按未封禁处理 */ }
+
   let events = null
   let source = null
-  try {
-    const payloads = await Promise.all(
-      rawDates.map((d) => {
-        const u = d === 'current'
-          ? `${ESPN_SITE}/${league}/scoreboard`
-          : `${ESPN_SITE}/${league}/scoreboard?dates=${d}`
-        return fetchJsonWithTimeout(u)
-      }),
-    )
-    const map = new Map()
-    for (const data of payloads) {
-      for (const ev of normalizeEspnEvents(data, league)) map.set(ev.id, ev)
-    }
-    events = [...map.values()]
-    source = 'espn'
-  } catch (_) {
-    // ESPN 失败时按需降级到 API-Football（若配置了 API_FOOTBALL_KEY）
+  if (!espnBlocked) {
     try {
-      const fb = await fetchApiFootballScoreboard(env, league, rawDates)
-      if (fb) {
-        events = fb
-        source = 'api-football'
+      const payloads = await Promise.all(
+        rawDates.map((d) => {
+          const u = d === 'current'
+            ? `${ESPN_SITE}/${league}/scoreboard`
+            : `${ESPN_SITE}/${league}/scoreboard?dates=${d}`
+          return fetchJsonWithTimeout(u)
+        }),
+      )
+      const map = new Map()
+      for (const data of payloads) {
+        for (const ev of normalizeEspnEvents(data, league)) map.set(ev.id, ev)
       }
-    } catch (_) { /* 继续降级 */ }
+      events = [...map.values()]
+      source = 'espn'
+    } catch (err) {
+      const msg = String(err?.message || '')
+      if (/\b403\b|Forbidden/i.test(msg)) {
+        // 全局封禁：记录到 KV，1 小时内所有联赛都跳过 ESPN
+        console.warn('[scoreboard] ESPN blocked (403) from Worker egress, cooling down 1h')
+        try {
+          await env.USERS_KV?.put(blockedKey, JSON.stringify({ at: new Date().toISOString(), reason: msg.slice(0, 120) }), { expirationTtl: 3600 })
+        } catch (_) { /* 忽略 KV 写入失败 */ }
+      } else {
+        console.error(`[scoreboard] ESPN failed for ${league}/${rawDates.join(',')}:`, msg.slice(0, 200))
+      }
+      // ESPN 失败时按需降级到 API-Football（若配置了 API_FOOTBALL_KEY）
+      try {
+        const fb = await fetchApiFootballScoreboard(env, league, rawDates)
+        if (fb) {
+          events = fb
+          source = 'api-football'
+        } else {
+          console.warn(`[scoreboard] api-football unavailable for ${league}`)
+        }
+      } catch (err2) {
+        console.error(`[scoreboard] api-football failed for ${league}:`, err2?.message)
+      }
+    }
+  } else {
+    console.log(`[scoreboard] ESPN in cooldown, skipping upstream for ${league}`)
   }
 
   if (!events) {
     // Fallback #2: OpenFootball R2 静态兜底（标记 degraded: true，避免阻断浏览器直连 ESPN）
     const ofRes = await getOpenFootballEvents(env, url, league, rawDates)
-    if (ofRes) {
-      return json({
-        ok: true,
-        source: 'openfootball',
-        degraded: true,
-        cached: true,
-        updatedAt: ofRes.syncedAt,
-        events: ofRes.events,
-      })
+    const payload = ofRes
+      ? { ok: true, source: 'openfootball', degraded: true, cached: true, updatedAt: ofRes.syncedAt, events: ofRes.events }
+      : { ok: false, fallback: 'snapshot', source: 'snapshot', degraded: true, cached: true, events: [] }
+    // 关键修复：降级结果也写 KV，避免每次请求都重新走完整降级链
+    if (env.USERS_KV) {
+      try {
+        await env.USERS_KV.put(cacheKey, JSON.stringify(payload), { expirationTtl: 300 })
+        await recordEdgeSync(env, payload.source, league, 'scoreboard')
+      } catch (err) {
+        console.error('[scoreboard] cache write failed:', err?.message)
+      }
     }
-    return json({ ok: false, fallback: 'snapshot', source: 'snapshot', events: [] })
+    return json(payload)
   }
 
   const todayYmd = new Date().toISOString().slice(0, 10).replace(/-/g, '')
@@ -599,9 +637,16 @@ async function handleLiveStandings(env, url) {
     if (cached) return json({ ...cached, cached: true })
   }
 
+  const blockedKey = 'upstream:espn:blocked'
+  let espnBlocked = false
+  try {
+    espnBlocked = Boolean(await env.USERS_KV?.get(blockedKey, 'json'))
+  } catch (_) { /* KV 不可用时按未封禁处理 */ }
+
   let standings = null
   let source = null
   try {
+    if (espnBlocked) throw new Error('ESPN in cooldown')
     const stData = await fetchJsonWithTimeout(`${ESPN_V2}/${league}/standings?season=${SEASON}`)
     const entries = stData.children?.[0]?.standings?.entries || []
     if (!entries.length) throw new Error('empty standings')
@@ -622,7 +667,14 @@ async function handleLiveStandings(env, url) {
       }
     }).sort((a, b) => a.rank - b.rank)
     source = 'espn'
-  } catch (_) {
+  } catch (err) {
+    console.error(`[standings] ESPN failed for ${league}:`, err?.message)
+    // 与 scoreboard 共用 ESPN 封禁冷却标记；403 时续期 1 小时
+    if (/\b403\b|Forbidden/i.test(String(err?.message || ''))) {
+      try {
+        await env.USERS_KV?.put(blockedKey, JSON.stringify({ at: new Date().toISOString(), reason: '403 from standings' }), { expirationTtl: 3600 })
+      } catch (_) { /* 忽略 */ }
+    }
     // 欧冠 / 欧联降级到 UEFA 官方公开积分接口
     if (cfg.uefa) {
       try {
@@ -646,7 +698,9 @@ async function handleLiveStandings(env, url) {
           })).sort((a, b) => a.rank - b.rank)
           source = 'uefa'
         }
-      } catch (_) { /* 继续尝试下一兜底 */ }
+      } catch (err2) {
+        console.error(`[standings] UEFA failed for ${league}:`, err2?.message)
+      }
     }
     if (!standings) {
       try {
@@ -655,18 +709,34 @@ async function handleLiveStandings(env, url) {
           standings = fb
           source = 'api-football'
         }
-      } catch (_) { /* 降级到静态快照 */ }
+      } catch (err3) {
+        console.error(`[standings] api-football failed for ${league}:`, err3?.message)
+      }
     }
   }
 
   if (!standings) {
-    return json({ ok: false, fallback: 'snapshot', source: 'snapshot', standings: [] })
+    const payload = { ok: false, fallback: 'snapshot', source: 'snapshot', degraded: true, cached: true, standings: [] }
+    // 关键修复：降级结果也写 KV，避免每次请求都重新走完整降级链
+    if (env.USERS_KV) {
+      try {
+        await env.USERS_KV.put(cacheKey, JSON.stringify(payload), { expirationTtl: 300 })
+        await recordEdgeSync(env, payload.source, league, 'standings')
+      } catch (err) {
+        console.error('[standings] cache write failed:', err?.message)
+      }
+    }
+    return json(payload)
   }
 
   const payload = { ok: true, source, cached: false, updatedAt: new Date().toISOString(), standings }
   if (env.USERS_KV) {
-    await env.USERS_KV.put(cacheKey, JSON.stringify(payload), { expirationTtl: 300 })
-    await recordEdgeSync(env, source, league, 'standings')
+    try {
+      await env.USERS_KV.put(cacheKey, JSON.stringify(payload), { expirationTtl: 300 })
+      await recordEdgeSync(env, source, league, 'standings')
+    } catch (err) {
+      console.error('[standings] cache write failed:', err?.message)
+    }
   }
   return json(payload)
 }
@@ -930,6 +1000,17 @@ async function handleApi(request, env, url) {
     return json({ favorites: clean })
   }
 
+  // 手动触发数据同步（需登录，避免被匿名滥用打爆上游）
+  // Cron 未按时触发时可从管理界面点「立即同步」
+  if (url.pathname === '/api/sync/run' && method === 'POST') {
+    const auth = await getAuthedUser(request, env)
+    if (!auth) return json({ error: '请先登录' }, 401)
+    const rl = await checkAuthRateLimit(request, env, 'sync')
+    if (!rl.allowed) return json({ error: '操作过于频繁，请 2 分钟后再试' }, 429, { 'Retry-After': '120' })
+    const summary = await runScheduledSync(env)
+    return json({ ok: true, summary })
+  }
+
   if (url.pathname === '/api/favorites/toggle' && method === 'POST') {
     const auth = await getAuthedUser(request, env)
     if (!auth) return json({ error: '请先登录' }, 401)
@@ -1053,7 +1134,9 @@ async function runScheduledSync(env) {
   }
   try {
     uefaStandings = await syncUefaStandingsCron(env)
-  } catch (_) { /* 忽略 */ }
+  } catch (err) {
+    console.error('[cron] uefa standings sync failed:', err?.message)
+  }
 
   const summary = {
     at: new Date().toISOString(),
@@ -1062,8 +1145,15 @@ async function runScheduledSync(env) {
     openfootball,
     uefaStandings,
   }
+  console.log('[cron] sync summary:', JSON.stringify(summary))
   if (env.USERS_KV) {
-    await env.USERS_KV.put('cron:meta:lastRun', JSON.stringify(summary), { expirationTtl: 60 * 60 * 24 * 30 })
+    try {
+      await env.USERS_KV.put('cron:meta:lastRun', JSON.stringify(summary), { expirationTtl: 60 * 60 * 24 * 30 })
+    } catch (err) {
+      console.error('[cron] KV write failed:', err?.message)
+    }
+  } else {
+    console.error('[cron] USERS_KV binding missing!')
   }
   return summary
 }

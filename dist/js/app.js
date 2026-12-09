@@ -2594,8 +2594,40 @@
       <div class="sp-foot">
         <button type="button" class="sp-btn primary" data-sp-action="refresh">立即刷新赛程</button>
         <button type="button" class="sp-btn" data-sp-action="recheck">重检状态</button>
+        <button type="button" class="sp-btn" data-sp-action="sync">立即同步数据</button>
       </div>
     `
+  }
+
+  async function runManualSync(btn) {
+    if (!state.auth?.user) {
+      showToast('请先登录后再同步数据')
+      openAuthModal('login')
+      return
+    }
+    const oldText = btn.textContent
+    btn.disabled = true
+    btn.textContent = '同步中…'
+    try {
+      const res = await fetch('/api/sync/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+      const data = await res.json()
+      if (!res.ok || !data.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+      const s = data.summary || {}
+      const parts = []
+      if (s.openfootball?.ok) parts.push(`赛程 ${s.openfootball.totalMatches} 场`)
+      if (s.uefaStandings?.length) parts.push(`欧战积分 ${s.uefaStandings.length} 项`)
+      showToast(parts.length ? `同步完成：${parts.join(' / ')}` : '同步完成（上游暂无更新）')
+      await fetchSourcesStatus()
+    } catch (err) {
+      showToast(`同步失败：${err?.message || '未知错误'}`)
+    } finally {
+      btn.disabled = false
+      btn.textContent = oldText
+    }
   }
 
   async function fetchSourcesStatus() {
@@ -2985,6 +3017,8 @@
       } else if (btn.dataset.spAction === 'recheck') {
         fetchSourcesStatus()
         showToast('正在重新检测多源状态…')
+      } else if (btn.dataset.spAction === 'sync') {
+        runManualSync(btn)
       }
     })
     els.shareBtn.addEventListener('click', async () => {
