@@ -1,0 +1,3215 @@
+/* 球赛一站通 — 五大联赛聚合观赛导航 */
+(function () {
+  'use strict'
+
+  const ESPN_SITE = 'https://site.web.api.espn.com/apis/site/v2/sports/soccer'
+  const STORAGE_THEME = 'fmh_theme'
+  const STORAGE_TZ = 'fmh_tz'
+  const STORAGE_REGION = 'fmh_watch_region'
+
+  const LEAGUE_META = {
+    all: { code: 'all', name: '全部赛事', en: 'Top 5 + UEFA', color: '#059669' },
+    fav: { code: 'fav', name: '我的关注', en: 'My Teams', color: '#d97706' },
+    'eng.1': { code: 'eng.1', name: '英超', en: 'Premier League', color: '#7c3aed' },
+    'esp.1': { code: 'esp.1', name: '西甲', en: 'La Liga', color: '#e11d48' },
+    'ita.1': { code: 'ita.1', name: '意甲', en: 'Serie A', color: '#0284c7' },
+    'ger.1': { code: 'ger.1', name: '德甲', en: 'Bundesliga', color: '#dc2626' },
+    'fra.1': { code: 'fra.1', name: '法甲', en: 'Ligue 1', color: '#2563eb' },
+    'uefa.champions': { code: 'uefa.champions', name: '欧冠', en: 'Champions League', color: '#4f46e5' },
+    'uefa.europa': { code: 'uefa.europa', name: '欧联', en: 'Europa League', color: '#f97316' },
+  }
+  const LEAGUE_CODES = ['eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1', 'uefa.champions', 'uefa.europa']
+  const MAX_FAVORITES = 30
+
+  // 各联赛及欧战欧冠/欧联名额/升降级席位规则
+  const ZONE_RULES = {
+    'eng.1': {
+      zones: [
+        { cls: 'zone-ucl', label: '欧冠正赛', test: (r) => r <= 4 },
+        { cls: 'zone-uel', label: '欧联杯', test: (r) => r === 5 },
+        { cls: 'zone-drop', label: '降级区', test: (r, n) => r >= n - 2 },
+      ],
+    },
+    'esp.1': {
+      zones: [
+        { cls: 'zone-ucl', label: '欧冠正赛', test: (r) => r <= 4 },
+        { cls: 'zone-uel', label: '欧联杯', test: (r) => r === 5 },
+        { cls: 'zone-uecl', label: '欧协联', test: (r) => r === 6 },
+        { cls: 'zone-drop', label: '降级区', test: (r, n) => r >= n - 2 },
+      ],
+    },
+    'ita.1': {
+      zones: [
+        { cls: 'zone-ucl', label: '欧冠正赛', test: (r) => r <= 4 },
+        { cls: 'zone-uel', label: '欧联杯', test: (r) => r === 5 },
+        { cls: 'zone-uecl', label: '欧协联', test: (r) => r === 6 },
+        { cls: 'zone-drop', label: '降级区', test: (r, n) => r >= n - 2 },
+      ],
+    },
+    'ger.1': {
+      zones: [
+        { cls: 'zone-ucl', label: '欧冠正赛', test: (r) => r <= 4 },
+        { cls: 'zone-uel', label: '欧联杯', test: (r) => r === 5 },
+        { cls: 'zone-uecl', label: '欧协联', test: (r) => r === 6 },
+        { cls: 'zone-playoff', label: '保级附加赛', test: (r) => r === 16 },
+        { cls: 'zone-drop', label: '降级区', test: (r, n) => r >= n - 1 },
+      ],
+    },
+    'fra.1': {
+      zones: [
+        { cls: 'zone-ucl', label: '欧冠正赛', test: (r) => r <= 3 },
+        { cls: 'zone-uclq', label: '欧冠资格赛', test: (r) => r === 4 },
+        { cls: 'zone-uel', label: '欧联杯', test: (r) => r === 5 },
+        { cls: 'zone-uecl', label: '欧协联', test: (r) => r === 6 },
+        { cls: 'zone-playoff', label: '保级附加赛', test: (r) => r === 16 },
+        { cls: 'zone-drop', label: '降级区', test: (r, n) => r >= n - 1 },
+      ],
+    },
+    'uefa.champions': {
+      zones: [
+        { cls: 'zone-ucl', label: '直通 16 强', test: (r) => r <= 8 },
+        { cls: 'zone-uel', label: '淘汰赛附加赛', test: (r) => r >= 9 && r <= 24 },
+        { cls: 'zone-drop', label: '淘汰出局', test: (r) => r >= 25 },
+      ],
+    },
+    'uefa.europa': {
+      zones: [
+        { cls: 'zone-ucl', label: '直通 16 强', test: (r) => r <= 8 },
+        { cls: 'zone-uel', label: '淘汰赛附加赛', test: (r) => r >= 9 && r <= 24 },
+        { cls: 'zone-drop', label: '淘汰出局', test: (r) => r >= 25 },
+      ],
+    },
+  }
+
+  // 中国大陆转播平台信息（2026-27 赛季，来源见 watch.sources）
+  const WATCH = {
+    'eng.1': {
+      platforms: [{
+        key: 'migu', icon: '📺', name: '咪咕视频', paid: true,
+        desc: '英超中国大陆及澳门新媒体独家（2025/26–2027/28）。需咪咕视频会员或单场/包月观赛权益。',
+        url: 'https://www.miguvideo.com/',
+      }],
+      sources: [{ label: '新浪科技 / 网易报道', url: 'https://fytpress.com/guides/football-streaming-hub' }],
+      note: '免费场与赛后集锦以平台当季安排为准。',
+    },
+    'esp.1': {
+      platforms: [{
+        key: 'migu', icon: '📺', name: '咪咕视频', paid: true,
+        desc: '西甲中国大陆独家新媒体（2026/27–2029/30），全 380 场「免费+付费」模式。爱奇艺体育分销已结束。',
+        url: 'https://www.miguvideo.com/',
+      }],
+      sources: [
+        { label: '新华网', url: 'https://www.news.cn/ci/20260811/1549347ca29f4ddf86bb5e6e90b882fb/c.html' },
+        { label: '北青网体育', url: 'https://sports.ynet.com/2026/08/03/4031249t1062.html' },
+      ],
+      note: '自 2026/27 起西甲仅在咪咕播出。',
+    },
+    'ita.1': {
+      platforms: [{
+        key: 'migu', icon: '📺', name: '咪咕视频 · 足球通会员', paid: true,
+        desc: '意甲主要在咪咕播出，通常需要「咪咕足球通」会员。',
+        url: 'https://www.miguvideo.com/',
+      }],
+      sources: [{ label: '网易体育（汇总）', url: 'https://fytpress.com/guides/football-streaming-hub' }],
+      note: '未查到可引用的公开合约年限，以平台当季公告为准。',
+    },
+    'ger.1': {
+      platforms: [{
+        key: 'douyin', icon: '🎵', name: '抖音生态（球竞 / 新球体育等）', paid: false,
+        desc: '2025/26 由抖音生态内体育账号承载；2026/27 新赛季暂无公开官宣。',
+        url: 'https://www.douyin.com/',
+      }],
+      sources: [{ label: '中国日报网 / FYT 汇总', url: 'https://fytpress.com/guides/football-streaming-hub' }],
+      note: '德甲是五大联赛中新赛季平台尚未官宣的联赛，请留意开赛前公告。',
+    },
+    'fra.1': {
+      platforms: [{
+        key: 'migu', icon: '📺', name: '咪咕视频 · 足球通会员', paid: true,
+        desc: '法甲主要在咪咕播出，通常需要「咪咕足球通」会员。',
+        url: 'https://www.miguvideo.com/',
+      }],
+      sources: [{ label: '网易体育（汇总）', url: 'https://fytpress.com/guides/football-streaming-hub' }],
+      note: '未查到可引用的公开合约年限，以平台当季公告为准。',
+    },
+    'uefa.champions': {
+      platforms: [{
+        key: 'iqiyi', icon: '🎬', name: '爱奇艺体育', paid: true,
+        desc: '新爱体育（爱奇艺体育）拥有欧足联俱乐部赛事（欧冠、欧联杯等）2024/25–2026/27 赛季中国大陆独家全媒体版权，采用「免费+付费」模式。',
+        url: 'https://sports.iqiyi.com/',
+      }],
+      sources: [{ label: '爱奇艺体育官方', url: 'https://sports.iqiyi.com/' }],
+      note: '焦点场次通常需爱奇艺体育会员或赛事通，咪咕无欧冠版权。',
+    },
+    'uefa.europa': {
+      platforms: [{
+        key: 'iqiyi', icon: '🎬', name: '爱奇艺体育', paid: true,
+        desc: '新爱体育（爱奇艺体育）拥有欧联杯 2024/25–2026/27 赛季中国大陆独家全媒体版权，可在 App / 网页端观看全场次直播。',
+        url: 'https://sports.iqiyi.com/',
+      }],
+      sources: [{ label: '爱奇艺体育官方', url: 'https://sports.iqiyi.com/' }],
+      note: '部分焦点战需体育会员权益，以爱奇艺体育当季赛程页为准。',
+    },
+  }
+
+  // 台湾地区与欧美地区电视台 / 官方串流转播参考（2025/26–2026/27）
+  const OVERSEAS_TV = {
+    'eng.1': {
+      tw: {
+        short: '爱尔达体育',
+        name: '爱尔达体育台（ELTA / MOD / Hami）',
+        paid: true,
+        desc: '英超台湾地区主要转播平台，经由中华电信 MOD、ELTA.tv 与 Hami Video 提供精选直播与中文解说。',
+        url: 'https://eltaott.tv/',
+        sourceLabel: 'ELTA.tv 爱尔达',
+      },
+      eu: {
+        short: 'Sky Sports / TNT（英）',
+        name: '欧洲：Sky Sports / TNT Sports（英国）',
+        desc: '2025/26–2028/29 周期英国本土由 Sky Sports 与 TNT Sports 联合直播，BBC 保留 Match of the Day 集锦。',
+        url: 'https://www.skysports.com/football',
+      },
+      us: {
+        short: 'NBC / Peacock',
+        name: '美国：NBC / USA Network / Peacock',
+        desc: 'NBC Sports 持有至 2028 年美国独家版权，电视端 NBC / USA Network 与流媒体 Peacock 全程播出。',
+        url: 'https://www.peacocktv.com/sports/premier-league',
+      },
+    },
+    'esp.1': {
+      tw: {
+        short: 'DAZN 台湾',
+        name: 'DAZN 台湾（原 Eleven Sports）',
+        paid: true,
+        desc: 'DAZN 台湾提供西甲联赛直播与中文转播服务。',
+        url: 'https://www.dazn.com/zh-TW/home',
+        sourceLabel: 'DAZN Taiwan',
+      },
+      eu: {
+        short: 'Movistar+ / DAZN（西）· Premier（英）',
+        name: '欧洲：Movistar+ / DAZN（西班牙）· Premier Sports（英国）',
+        desc: '西班牙本土由 Movistar+ 与 DAZN 分播至 2027；英国地区由 Premier Sports / LaLigaTV 播出。',
+        url: 'https://www.dazn.com/',
+      },
+      us: {
+        short: 'ESPN+ / ESPN Deportes',
+        name: '美国：ESPN+ / ESPN Deportes',
+        desc: 'ESPN 持有西甲美国英文及西班牙语全媒体版权，主要在 ESPN+ 与 ESPN Deportes 播出。',
+        url: 'https://www.espn.com/watch/',
+      },
+    },
+    'ita.1': {
+      tw: {
+        short: '爱尔达体育',
+        name: '爱尔达体育台（ELTA / MOD / Hami）',
+        paid: true,
+        desc: '每轮提供意甲焦点赛事直播，视当季转播表安排中文讲评。',
+        url: 'https://eltaott.tv/',
+        sourceLabel: 'ELTA.tv 爱尔达',
+      },
+      eu: {
+        short: 'DAZN / Sky Italia（意）· TNT（英）',
+        name: '欧洲：DAZN / Sky Sport Italia（意大利）· TNT Sports（英国）',
+        desc: '意大利本土由 DAZN 与 Sky Sport Italia 共享至 2029；英国由 TNT Sports / OneFootball 播出。',
+        url: 'https://www.dazn.com/',
+      },
+      us: {
+        short: 'CBS / Paramount+',
+        name: '美国：CBS Sports / Paramount+',
+        desc: 'CBS Sports 续约持有意甲美国英文版权至 2026–27 赛季，由 Paramount+ 与 CBS 频道播出。',
+        url: 'https://www.paramountplus.com/',
+      },
+    },
+    'ger.1': {
+      tw: {
+        short: '爱尔达体育',
+        name: '爱尔达体育台（ELTA / MOD / Hami）',
+        paid: true,
+        desc: '持续转播德甲每轮多场精选赛事，可经 ELTA.tv 或 MOD 收看。',
+        url: 'https://eltaott.tv/',
+        sourceLabel: 'ELTA.tv 爱尔达',
+      },
+      eu: {
+        short: 'Sky DE / DAZN（德）· Sky（英）',
+        name: '欧洲：Sky Sport DE / DAZN（德国）· Sky Sports（英国）',
+        desc: '德国本土 2025–2029 周期由 Sky Deutschland 与 DAZN 联合转播；英国由 Sky Sports 播出。',
+        url: 'https://www.skysports.com/football',
+      },
+      us: {
+        short: 'ESPN+ / ESPN（美）',
+        name: '美国：ESPN+ / ESPN（美区待新周期官宣）',
+        desc: '过往赛季由 ESPN+ 主播，2026–27 新版权周期以德甲北美官方公告为准。',
+        url: 'https://www.espn.com/watch/',
+      },
+    },
+    'fra.1': {
+      tw: {
+        short: '爱尔达体育',
+        name: '爱尔达体育台（ELTA / MOD / Hami）',
+        paid: true,
+        desc: 'ELTA 足球频道精选转播法甲焦点场次。',
+        url: 'https://eltaott.tv/',
+        sourceLabel: 'ELTA.tv 爱尔达',
+      },
+      eu: {
+        short: 'Ligue 1+ / beIN（法）',
+        name: '欧洲：Ligue 1+ / beIN SPORTS（法国）',
+        desc: '法国国内由法甲官方平台 Ligue 1+ 与 beIN SPORTS 承载，英国可通过 Ligue 1+ 收看。',
+        url: 'https://www.beinsports.com/',
+      },
+      us: {
+        short: 'beIN SPORTS',
+        name: '美国：beIN SPORTS / Fanatiz',
+        desc: 'beIN SPORTS 持有法甲美国地区版权至 2028–29 赛季。',
+        url: 'https://www.beinsports.com/en-us',
+      },
+    },
+    'uefa.champions': {
+      tw: {
+        short: '爱尔达体育',
+        name: '爱尔达体育台（ELTA / MOD / Hami）',
+        paid: true,
+        desc: '台湾地区欧冠主力转播台，覆盖联赛阶段至决赛并在淘汰赛提供中文解说。',
+        url: 'https://eltaott.tv/',
+        sourceLabel: 'ELTA.tv 爱尔达',
+      },
+      eu: {
+        short: 'TNT（英）· Movistar（西）· DAZN（德）· Canal+（法）',
+        name: '欧洲：TNT Sports（英）· Movistar+（西）· Sky Italia（意）· DAZN（德）· Canal+（法）',
+        desc: '2024–2027 欧足联周期各欧洲主要市场主流电视台及 Prime Video（英/德/意精选周中场）联合转播。',
+        url: 'https://www.uefa.com/uefachampionsleague/',
+      },
+      us: {
+        short: 'CBS / Paramount+ · TUDN',
+        name: '美国：CBS Sports / Paramount+（英）· Univision / TUDN（西语）',
+        desc: 'Paramount Global 持有 2024–2027 美国英文独家版权，西语转播由 Univision / TUDN 负责。',
+        url: 'https://www.paramountplus.com/',
+      },
+    },
+    'uefa.europa': {
+      tw: {
+        short: '爱尔达体育',
+        name: '爱尔达体育台（ELTA / MOD / Hami）',
+        paid: true,
+        desc: '同步转播欧联杯精选场次，八强起重点场次配备中文讲评。',
+        url: 'https://eltaott.tv/',
+        sourceLabel: 'ELTA.tv 爱尔达',
+      },
+      eu: {
+        short: 'TNT（英）· Movistar（西）· Sky Italia（意）· RTL（德）· Canal+（法）',
+        name: '欧洲：TNT Sports（英）· Movistar+（西）· Sky Italia（意）· RTL（德）· Canal+（法）',
+        desc: '2024–2027 周期各欧洲主流体育频道与免费台（如德国 RTL）转播。',
+        url: 'https://www.uefa.com/uefaeuropaleague/',
+      },
+      us: {
+        short: 'CBS / Paramount+ · TUDN',
+        name: '美国：CBS Sports / Paramount+（英）· TUDN（西语）',
+        desc: '由 Paramount+ 全程流媒体播出，焦点场次同步 CBS Sports Network / TUDN。',
+        url: 'https://www.paramountplus.com/',
+      },
+    },
+  }
+
+  const POS_ZH = { G: '门将', D: '后卫', M: '中场', F: '前锋' }
+  const GROUP_ORDER = ['G', 'D', 'M', 'F']
+  const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+  const state = {
+    snapshot: null,
+    playerZh: null,
+    league: 'all',
+    view: 'recent', // 'recent' | 'day'
+    statusFilter: 'ALL', // 'ALL' | 'pre' | 'post' | 'in'
+    date: '',
+    tz: 'Asia/Shanghai',
+    live: false,
+    liveAt: null,
+    liveSource: null,
+    liveDegraded: false,
+    sourcesStatus: null,
+    sourcesStatusLoading: false,
+    mobileTab: 'fixtures', // 'fixtures' | 'standings' | 'watch' | 'teams' | 'fav'
+    watchRegion: 'cn', // 'cn' | 'tw' | 'euus'
+    expandedMatches: new Set(),
+    teamFilter: '',
+    drawer: {
+      open: false,
+      leagueCode: null,
+      teamId: null,
+      tab: 'roster', // 'roster' | 'schedule'
+      pos: 'ALL',
+      query: '',
+      highlightPlayerId: null,
+    },
+    searchResults: [],
+    searchActiveIdx: -1,
+    auth: {
+      loaded: false,
+      user: null,
+      favorites: new Set(),
+      pendingFollowKey: null,
+      modalMode: 'login', // 'login' | 'register'
+      pickerLeague: 'eng.1',
+      pickerDraft: new Set(),
+      pickerQuery: '',
+    },
+  }
+
+  // 运行时派生索引
+  const idx = {
+    standings: new Map(), // `${leagueCode}:${teamId}` -> row
+    forms: new Map(),     // `${leagueCode}:${teamId}` -> [{ res, score, opp, date }]
+    matchdays: new Map(), // leagueCode | 'all' -> [{ date, count }]
+    searchItems: [],      // 团队 + 球员扁平索引
+  }
+
+  let refreshController = null
+  let refreshSeq = 0
+  let toastTimer = null
+  let searchTimer = null
+  let livePollTimer = null
+  const LIVE_POLL_MS = 60 * 1000
+  const rosterLoaded = new Set()
+  const rosterPending = new Map()
+  let playerZhPromise = null
+  let allRostersTriggered = false
+
+  const $ = (id) => document.getElementById(id)
+  const els = {
+    tabs: $('leagueTabs'),
+    viewMode: $('viewMode'),
+    statusFilter: $('statusFilter'),
+    fixturesSummary: $('fixturesSummary'),
+    dateControls: $('dateControls'),
+    datePicker: $('datePicker'),
+    prev: $('prevDay'),
+    next: $('nextDay'),
+    today: $('todayBtn'),
+    dateSummary: $('dateSummary'),
+    matchdayStrip: $('matchdayStrip'),
+    fixtures: $('fixtures'),
+    standingsTitle: $('standingsTitle'),
+    standingsSeason: $('standingsSeason'),
+    favTeamsBoard: $('favTeamsBoard'),
+    standingsOverview: $('standingsOverview'),
+    standingsTableWrap: $('standingsTableWrap'),
+    standingsBody: $('standings').querySelector('tbody'),
+    standingsLegend: $('standingsLegend'),
+    watchLeagueTag: $('watchLeagueTag'),
+    watchRegionTabs: $('watchRegionTabs'),
+    watchInfo: $('watchInfo'),
+    teamCount: $('teamCount'),
+    teamFilter: $('teamFilter'),
+    teamList: $('teamList'),
+    statusWrap: $('statusWrap'),
+    dataBadge: $('dataBadge'),
+    statusPopover: $('statusPopover'),
+    tzSelect: $('tzSelect'),
+    refreshBtn: $('refreshBtn'),
+    shareBtn: $('shareBtn'),
+    themeToggle: $('themeToggle'),
+    loginBtn: $('loginBtn'),
+    userMenuWrap: $('userMenuWrap'),
+    userMenuBtn: $('userMenuBtn'),
+    userAvatar: $('userAvatar'),
+    userMenuName: $('userMenuName'),
+    userFavCount: $('userFavCount'),
+    userMenu: $('userMenu'),
+    globalSearch: $('globalSearch'),
+    searchClear: $('searchClear'),
+    searchResults: $('searchResults'),
+    overlay: $('drawerOverlay'),
+    drawer: $('teamDrawer'),
+    drawerLogo: $('drawerLogo'),
+    drawerName: $('drawerName'),
+    drawerLeagueTag: $('drawerLeagueTag'),
+    drawerEn: $('drawerEn'),
+    drawerFavBtn: $('drawerFavBtn'),
+    drawerStats: $('drawerStats'),
+    drawerTabs: $('drawerTabs'),
+    drawerToolbar: $('drawerToolbar'),
+    playerSearch: $('playerSearch'),
+    posFilters: $('posFilters'),
+    drawerContent: $('drawerContent'),
+    drawerClose: $('drawerClose'),
+    authOverlay: $('authOverlay'),
+    authModal: $('authModal'),
+    authModalTitle: $('authModalTitle'),
+    authClose: $('authClose'),
+    authTabs: $('authTabs'),
+    authHint: $('authHint'),
+    authForm: $('authForm'),
+    authUsername: $('authUsername'),
+    authPassword: $('authPassword'),
+    authPwToggle: $('authPwToggle'),
+    authConfirmWrap: $('authConfirmWrap'),
+    authConfirm: $('authConfirm'),
+    authError: $('authError'),
+    authSubmit: $('authSubmit'),
+    favPickerOverlay: $('favPickerOverlay'),
+    favPickerModal: $('favPickerModal'),
+    favPickerClose: $('favPickerClose'),
+    favPickerLeagues: $('favPickerLeagues'),
+    favPickerSearch: $('favPickerSearch'),
+    favPickerGrid: $('favPickerGrid'),
+    favPickerSelected: $('favPickerSelected'),
+    favPickerCancel: $('favPickerCancel'),
+    favPickerSave: $('favPickerSave'),
+    mobileDock: $('mobileDock'),
+    dockTrack: $('dockTrack'),
+    dockPill: $('dockPill'),
+    dockFavDot: $('dockFavDot'),
+    backTopBtn: $('backTopBtn'),
+    toast: $('toast'),
+  }
+
+  /* ---------- 基础工具 ---------- */
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]))
+  }
+
+  function todayInTz(tz = state.tz) {
+    return dateInTz(new Date().toISOString(), tz)
+  }
+
+  const dateFmtCache = new Map()
+  const timeFmtCache = new Map()
+
+  function dateInTz(utcIso, tz = state.tz) {
+    if (!utcIso) return ''
+    let fmt = dateFmtCache.get(tz)
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+      })
+      dateFmtCache.set(tz, fmt)
+    }
+    const dt = new Date(utcIso)
+    const str = fmt.format(dt)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str
+    const parts = fmt.formatToParts(dt)
+    const g = (t) => parts.find((p) => p.type === t)?.value || '00'
+    return `${g('year')}-${g('month')}-${g('day')}`
+  }
+
+  function shiftDate(iso, days) {
+    const d = new Date(`${iso}T12:00:00Z`)
+    d.setUTCDate(d.getUTCDate() + days)
+    return d.toISOString().slice(0, 10)
+  }
+
+  function fmtTime(utc, tz = state.tz) {
+    if (!utc) return ''
+    let fmt = timeFmtCache.get(tz)
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      })
+      timeFmtCache.set(tz, fmt)
+    }
+    return fmt.format(new Date(utc))
+  }
+
+  function fmtDateShort(iso) {
+    const [, m, d] = iso.split('-')
+    const dt = new Date(`${iso}T12:00:00Z`)
+    return `${Number(m)}/${Number(d)} ${WEEKDAYS[dt.getUTCDay()]}`
+  }
+
+  function fmtDateHeading(iso) {
+    const [y, m, d] = iso.split('-')
+    const dt = new Date(`${iso}T12:00:00Z`)
+    const today = todayInTz(state.tz)
+    let rel = ''
+    if (iso === today) rel = '今天'
+    else if (iso === shiftDate(today, 1)) rel = '明天'
+    else if (iso === shiftDate(today, -1)) rel = '昨天'
+    const yrPrefix = y !== today.slice(0, 4) ? `${y}年` : ''
+    return { text: `${yrPrefix}${Number(m)}月${Number(d)}日 ${WEEKDAYS[dt.getUTCDay()]}`, rel }
+  }
+
+  function fmtRelativeAge(iso) {
+    if (!iso) return '未知'
+    const diffMs = Date.now() - new Date(iso).getTime()
+    if (!Number.isFinite(diffMs) || diffMs < 0) return '刚刚'
+    const mins = Math.floor(diffMs / 60000)
+    if (mins < 1) return '刚刚'
+    if (mins < 60) return `${mins} 分钟前`
+    const hrs = Math.floor(mins / 60)
+    if (hrs < 24) return `${hrs} 小时前`
+    const days = Math.floor(hrs / 24)
+    return `${days} 天前`
+  }
+
+  function fmtBytes(n) {
+    if (n == null || !Number.isFinite(Number(n))) return ''
+    const v = Number(n)
+    if (v < 1024) return `${v} B`
+    if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`
+    return `${(v / (1024 * 1024)).toFixed(2)} MB`
+  }
+
+  const toCm = (v) => (v ? Math.round(v * 2.54) : null)
+  const toKg = (v) => (v ? Math.round(v * 0.45359237) : null)
+
+  function zhName(p) {
+    if (!state.playerZh) return null
+    return state.playerZh[`${p.name}|${p.dob || ''}`]?.zh || null
+  }
+
+  function ensurePlayerZh() {
+    if (state.playerZh) return Promise.resolve(state.playerZh)
+    if (!playerZhPromise) {
+      playerZhPromise = fetch('data/player-zh.json')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          state.playerZh = d?.names || {}
+          return state.playerZh
+        })
+        .catch(() => {
+          state.playerZh = {}
+          return state.playerZh
+        })
+    }
+    return playerZhPromise
+  }
+
+  function ensureLeagueRoster(leagueCode) {
+    const l = getLeague(leagueCode)
+    if (!l) return Promise.resolve(false)
+    if (rosterLoaded.has(leagueCode) || l.teams.every((t) => Array.isArray(t.roster))) {
+      rosterLoaded.add(leagueCode)
+      return Promise.resolve(true)
+    }
+    if (rosterPending.has(leagueCode)) return rosterPending.get(leagueCode)
+    const p = Promise.all([
+      fetch(`data/rosters/${encodeURIComponent(leagueCode)}.json`).then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return r.json()
+      }),
+      ensurePlayerZh(),
+    ]).then(([data]) => {
+      const map = data?.teams || {}
+      for (const t of l.teams) {
+        const entry = map[t.id]
+        if (entry) {
+          t.roster = Array.isArray(entry.roster) ? entry.roster : []
+          if (entry.coach && !t.coach) t.coach = entry.coach
+        } else if (!Array.isArray(t.roster)) {
+          t.roster = []
+        }
+      }
+      rosterLoaded.add(leagueCode)
+      buildSearchIndex()
+      return true
+    }).catch(() => false).finally(() => {
+      rosterPending.delete(leagueCode)
+    })
+    rosterPending.set(leagueCode, p)
+    return p
+  }
+
+  function ensureAllRosters() {
+    if (allRostersTriggered || !state.snapshot) return
+    allRostersTriggered = true
+    Promise.allSettled(state.snapshot.leagues.map((l) => ensureLeagueRoster(l.code))).then(() => {
+      if (els.globalSearch.value.trim() && document.activeElement === els.globalSearch) {
+        runGlobalSearch(els.globalSearch.value)
+      }
+    })
+  }
+
+  function hasActiveLiveMatch() {
+    if (!state.snapshot) return false
+    const now = Date.now()
+    const leagues = (state.league === 'all' || state.league === 'fav')
+      ? state.snapshot.leagues
+      : [getLeague()].filter(Boolean)
+    for (const l of leagues) {
+      for (const f of l.fixtures) {
+        if (f.status === 'in') return true
+        if (f.status === 'pre' && f.ko) {
+          const koMs = new Date(f.ko).getTime()
+          if (now >= koMs - 10 * 60 * 1000 && now <= koMs + 125 * 60 * 1000) return true
+        }
+      }
+    }
+    return false
+  }
+
+  function scheduleLivePoll() {
+    clearTimeout(livePollTimer)
+    livePollTimer = null
+    if (document.visibilityState !== 'visible') return
+    if (!hasActiveLiveMatch()) return
+    livePollTimer = setTimeout(() => {
+      if (document.visibilityState === 'visible' && hasActiveLiveMatch()) {
+        tryLiveRefresh(false)
+      }
+    }, LIVE_POLL_MS)
+  }
+
+  function getLeague(code = state.league) {
+    return state.snapshot?.leagues.find((l) => l.code === code) || null
+  }
+
+  function getZoneClass(leagueCode, rank, total) {
+    const rule = ZONE_RULES[leagueCode]
+    if (!rule) return ''
+    const hit = rule.zones.find((z) => z.test(rank, total))
+    return hit ? hit.cls : ''
+  }
+
+  function showToast(msg) {
+    els.toast.textContent = msg
+    els.toast.hidden = false
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => { els.toast.hidden = true }, 2400)
+  }
+
+  function getStored(key) {
+    try { return localStorage.getItem(key) } catch (_) { return null }
+  }
+  function setStored(key, val) {
+    try { localStorage.setItem(key, val) } catch (_) { /* 忽略隐私模式限制 */ }
+  }
+
+  const teamKey = (leagueCode, teamId) => `${leagueCode}:${teamId}`
+  function getFollowedTeamIds() {
+    const ids = new Set()
+    if (!state.auth.user) return ids
+    for (const k of state.auth.favorites) {
+      const tid = String(k).split(':')[1]
+      if (tid) ids.add(tid)
+    }
+    return ids
+  }
+  const isFav = (leagueCode, teamId) => Boolean(state.auth.user && (state.auth.favorites.has(teamKey(leagueCode, teamId)) || getFollowedTeamIds().has(String(teamId))))
+
+  function findTeamInfo(key) {
+    const [lc, tid] = String(key).split(':')
+    const l = getLeague(lc)
+    const t = l?.teams.find((x) => x.id === tid)
+    if (!l || !t) return null
+    return { key, leagueCode: lc, leagueName: l.name, team: t }
+  }
+
+  function findFixtureById(matchId) {
+    if (!state.snapshot) return null
+    for (const l of state.snapshot.leagues) {
+      const f = l.fixtures.find((x) => x.id === matchId)
+      if (f) return f
+    }
+    return null
+  }
+
+  /* ---------- 账号与关注 API ---------- */
+  async function apiFetch(path, options = {}) {
+    const res = await fetch(path, {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    })
+    let data = null
+    try { data = await res.json() } catch (_) { /* 忽略非 JSON 响应 */ }
+    return { ok: res.ok, status: res.status, data }
+  }
+
+  async function loadAuthSession() {
+    try {
+      const { ok, data } = await apiFetch('/api/me')
+      if (ok && data?.authenticated && data.user) {
+        state.auth.user = { username: data.user.username }
+        state.auth.favorites = new Set(data.user.favorites || [])
+      } else {
+        state.auth.user = null
+        state.auth.favorites = new Set()
+      }
+    } catch (_) {
+      state.auth.user = null
+      state.auth.favorites = new Set()
+    } finally {
+      state.auth.loaded = true
+    }
+  }
+
+  function renderAuthUI() {
+    const user = state.auth.user
+    els.loginBtn.hidden = Boolean(user)
+    els.userMenuWrap.hidden = !user
+    if (user) {
+      els.userAvatar.textContent = user.username.slice(0, 1).toUpperCase()
+      els.userMenuName.textContent = user.username
+      els.userFavCount.textContent = `★ ${state.auth.favorites.size}`
+    } else {
+      els.userMenu.hidden = true
+      els.userMenuBtn.setAttribute('aria-expanded', 'false')
+    }
+    if (els.dockFavDot) {
+      const favCount = user ? state.auth.favorites.size : 0
+      els.dockFavDot.hidden = favCount === 0
+      if (favCount > 0) els.dockFavDot.textContent = favCount > 99 ? '99+' : String(favCount)
+    }
+    updateDrawerFavBtn()
+  }
+
+  function updateDrawerFavBtn() {
+    if (!state.drawer.open || !state.drawer.leagueCode || !state.drawer.teamId) return
+    const followed = isFav(state.drawer.leagueCode, state.drawer.teamId)
+    els.drawerFavBtn.classList.toggle('is-fav', followed)
+    els.drawerFavBtn.textContent = followed ? '★ 已关注' : '☆ 关注球队'
+  }
+
+  function openAuthModal(mode = 'login', hint = '') {
+    state.auth.modalMode = mode
+    els.authForm.reset()
+    els.authError.hidden = true
+    els.authPassword.type = 'password'
+    els.authPwToggle.textContent = '显示'
+    if (hint) {
+      els.authHint.textContent = hint
+      els.authHint.hidden = false
+    } else {
+      els.authHint.hidden = true
+    }
+    syncAuthModalMode()
+    els.authOverlay.hidden = false
+    els.authModal.hidden = false
+    requestAnimationFrame(() => els.authUsername.focus())
+  }
+
+  function syncAuthModalMode() {
+    const isReg = state.auth.modalMode === 'register'
+    els.authModalTitle.textContent = isReg ? '注册球迷账号' : '球迷账号登录'
+    els.authConfirmWrap.hidden = !isReg
+    els.authConfirm.required = isReg
+    els.authPassword.autocomplete = isReg ? 'new-password' : 'current-password'
+    els.authSubmit.textContent = isReg ? '注册并登录' : '登录'
+    els.authTabs.querySelectorAll('.auth-tab').forEach((b) => {
+      const active = b.dataset.authMode === state.auth.modalMode
+      b.classList.toggle('active', active)
+      b.setAttribute('aria-selected', String(active))
+    })
+  }
+
+  function closeAuthModal() {
+    els.authOverlay.hidden = true
+    els.authModal.hidden = true
+    state.auth.pendingFollowKey = null
+  }
+
+  async function handleAuthSubmit(e) {
+    e.preventDefault()
+    els.authError.hidden = true
+    const username = els.authUsername.value.trim()
+    const password = els.authPassword.value
+    const isReg = state.auth.modalMode === 'register'
+
+    if (username.length < 2 || username.length > 24) {
+      els.authError.textContent = '用户名长度需为 2–24 个字符'
+      els.authError.hidden = false
+      return
+    }
+    if (password.length < 6 || password.length > 64) {
+      els.authError.textContent = '密码长度需为 6–64 个字符'
+      els.authError.hidden = false
+      return
+    }
+    if (isReg && password !== els.authConfirm.value) {
+      els.authError.textContent = '两次输入的密码不一致'
+      els.authError.hidden = false
+      return
+    }
+
+    els.authSubmit.disabled = true
+    els.authSubmit.textContent = isReg ? '注册中…' : '登录中…'
+    try {
+      const endpoint = isReg ? '/api/register' : '/api/login'
+      const { ok, data } = await apiFetch(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      })
+      if (!ok || !data?.user) {
+        els.authError.textContent = data?.error || '操作失败，请稍后重试'
+        els.authError.hidden = false
+        return
+      }
+
+      state.auth.user = { username: data.user.username }
+      state.auth.favorites = new Set(data.user.favorites || [])
+      const pendingKey = state.auth.pendingFollowKey
+      state.auth.pendingFollowKey = null
+      els.authOverlay.hidden = true
+      els.authModal.hidden = true
+
+      if (pendingKey && !state.auth.favorites.has(pendingKey)) {
+        const res = await apiFetch('/api/favorites/toggle', {
+          method: 'POST',
+          body: JSON.stringify({ teamKey: pendingKey }),
+        })
+        if (res.ok && Array.isArray(res.data?.favorites)) {
+          state.auth.favorites = new Set(res.data.favorites)
+          const info = findTeamInfo(pendingKey)
+          showToast(info ? `已登录并关注 ${info.team.name}` : '已登录并关注球队')
+        }
+      } else if (isReg && state.auth.favorites.size === 0) {
+        showToast(`欢迎 ${data.user.username}！挑几支喜欢的球队吧`)
+        openFavPicker()
+      } else {
+        showToast(`欢迎回来，${data.user.username}`)
+      }
+
+      rebuildDateIndexes()
+      renderAuthUI()
+      renderTabs()
+      renderAll()
+    } catch (_) {
+      els.authError.textContent = '网络异常，请稍后重试'
+      els.authError.hidden = false
+    } finally {
+      els.authSubmit.disabled = false
+      syncAuthModalMode()
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await apiFetch('/api/logout', { method: 'POST' })
+    } catch (_) { /* 忽略 */ }
+    state.auth.user = null
+    state.auth.favorites = new Set()
+    rebuildDateIndexes()
+    renderAuthUI()
+    renderTabs()
+    renderAll()
+    showToast('已退出登录')
+  }
+
+  async function toggleFollow(leagueCode, teamId) {
+    const key = teamKey(leagueCode, teamId)
+    if (!state.auth.user) {
+      state.auth.pendingFollowKey = key
+      const info = findTeamInfo(key)
+      openAuthModal('login', info ? `登录后即可关注「${info.team.name}」，在专属频道追踪赛程` : '登录后即可关注球队')
+      return
+    }
+
+    const wasFav = state.auth.favorites.has(key)
+    if (!wasFav && state.auth.favorites.size >= MAX_FAVORITES) {
+      showToast(`最多只能关注 ${MAX_FAVORITES} 支球队`)
+      return
+    }
+
+    // 乐观更新
+    if (wasFav) state.auth.favorites.delete(key)
+    else state.auth.favorites.add(key)
+    rebuildDateIndexes()
+    renderAuthUI()
+    renderTabs()
+    renderAll()
+
+    try {
+      const { ok, data } = await apiFetch('/api/favorites/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ teamKey: key }),
+      })
+      if (!ok || !Array.isArray(data?.favorites)) throw new Error(data?.error || '请求失败')
+      state.auth.favorites = new Set(data.favorites)
+      const info = findTeamInfo(key)
+      showToast(data.favorited ? `已关注 ${info?.team.name || '球队'}` : `已取消关注 ${info?.team.name || '球队'}`)
+    } catch (err) {
+      // 回滚
+      if (wasFav) state.auth.favorites.add(key)
+      else state.auth.favorites.delete(key)
+      showToast(err?.message || '同步关注失败，请重试')
+    } finally {
+      rebuildDateIndexes()
+      renderAuthUI()
+      renderTabs()
+      renderAll()
+    }
+  }
+
+  /* ---------- 选队弹窗 ---------- */
+  function openFavPicker() {
+    if (!state.auth.user) {
+      openAuthModal('login', '登录后即可挑选并保存喜欢的球队')
+      return
+    }
+    state.auth.pickerDraft = new Set(state.auth.favorites)
+    state.auth.pickerQuery = ''
+    if (!LEAGUE_CODES.includes(state.auth.pickerLeague)) state.auth.pickerLeague = 'eng.1'
+    els.favPickerSearch.value = ''
+    els.favPickerOverlay.hidden = false
+    els.favPickerModal.hidden = false
+    renderFavPicker()
+  }
+
+  function closeFavPicker() {
+    els.favPickerOverlay.hidden = true
+    els.favPickerModal.hidden = true
+  }
+
+  function renderFavPicker() {
+    els.favPickerLeagues.innerHTML = LEAGUE_CODES.map((code) => {
+      const m = LEAGUE_META[code]
+      const active = state.auth.pickerLeague === code
+      return `<button type="button" class="picker-league-btn ${active ? 'active' : ''}" data-picker-league="${code}" style="--pl-color:${m.color}">${esc(m.name)}</button>`
+    }).join('')
+
+    const q = state.auth.pickerQuery.trim().toLowerCase()
+    const leagues = q ? state.snapshot.leagues : [getLeague(state.auth.pickerLeague)].filter(Boolean)
+    const cards = []
+    for (const l of leagues) {
+      for (const t of l.teams) {
+        if (q && !`${t.name} ${t.en || ''} ${t.abbr || ''}`.toLowerCase().includes(q)) continue
+        const key = teamKey(l.code, t.id)
+        const selected = state.auth.pickerDraft.has(key)
+        const st = idx.standings.get(key)
+        cards.push(`<button type="button" class="picker-card ${selected ? 'selected' : ''}" data-pick-key="${esc(key)}">
+          ${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : ''}
+          <div class="picker-card-info">
+            <div class="picker-card-name">${esc(t.name)}</div>
+            <div class="picker-card-sub">${q ? `${esc(l.name)} · ` : ''}${st ? `第 ${st.rank} 名` : esc(t.abbr || '')}</div>
+          </div>
+          <span class="picker-card-check">${selected ? '★' : '☆'}</span>
+        </button>`)
+      }
+    }
+    els.favPickerGrid.innerHTML = cards.length
+      ? cards.join('')
+      : '<div class="search-empty" style="grid-column:1/-1">没有匹配的球队</div>'
+
+    const selectedList = [...state.auth.pickerDraft].map(findTeamInfo).filter(Boolean)
+    els.favPickerSelected.innerHTML =
+      `<span>已选 <strong>${selectedList.length}</strong>/${MAX_FAVORITES}：</span>` +
+      (selectedList.length
+        ? selectedList.map((it) => `<span class="picker-chip">${esc(it.team.name)}<button type="button" data-unpick-key="${esc(it.key)}" aria-label="移除 ${esc(it.team.name)}">×</button></span>`).join('')
+        : '<span style="color:var(--ink-3)">点击上方球队卡片添加</span>')
+  }
+
+  async function saveFavPicker() {
+    els.favPickerSave.disabled = true
+    els.favPickerSave.textContent = '保存中…'
+    try {
+      const favorites = [...state.auth.pickerDraft]
+      const { ok, data } = await apiFetch('/api/favorites', {
+        method: 'PUT',
+        body: JSON.stringify({ favorites }),
+      })
+      if (!ok || !Array.isArray(data?.favorites)) throw new Error(data?.error || '保存失败')
+      state.auth.favorites = new Set(data.favorites)
+      closeFavPicker()
+      rebuildDateIndexes()
+      renderAuthUI()
+      renderTabs()
+      renderAll()
+      showToast(`已保存关注 ${state.auth.favorites.size} 支球队`)
+    } catch (err) {
+      showToast(err?.message || '保存失败，请稍后重试')
+    } finally {
+      els.favPickerSave.disabled = false
+      els.favPickerSave.textContent = '保存关注'
+    }
+  }
+
+  /* ---------- 初始化参数与主题 ---------- */
+  function initPrefsAndParams() {
+    const savedTz = getStored(STORAGE_TZ)
+    if (savedTz && [...els.tzSelect.options].some((o) => o.value === savedTz)) {
+      state.tz = savedTz
+      els.tzSelect.value = savedTz
+    }
+    const savedRegion = getStored(STORAGE_REGION)
+    if (savedRegion === 'cn' || savedRegion === 'tw' || savedRegion === 'euus') {
+      state.watchRegion = savedRegion
+    }
+    state.date = todayInTz(state.tz)
+
+    const p = new URLSearchParams(location.search)
+    const lc = p.get('league')
+    if (lc && (lc === 'all' || lc === 'fav' || LEAGUE_CODES.includes(lc))) state.league = lc
+    const dt = p.get('date')
+    if (dt && /^\d{4}-\d{2}-\d{2}$/.test(dt)) {
+      state.date = dt
+      state.view = 'day'
+    }
+    const vw = p.get('view')
+    if (vw === 'recent' || vw === 'day') state.view = vw
+  }
+
+  function syncUrl() {
+    const p = new URLSearchParams()
+    if (state.league !== 'all') p.set('league', state.league)
+    if (state.view === 'day') {
+      p.set('view', 'day')
+      p.set('date', state.date)
+    }
+    const qs = p.toString()
+    const target = qs ? `${location.pathname}?${qs}` : location.pathname
+    history.replaceState(null, '', target)
+  }
+
+  function toggleTheme() {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    setStored(STORAGE_THEME, next)
+    showToast(next === 'dark' ? '已切换至夜间看球模式' : '已切换至浅色模式')
+  }
+
+  /* ---------- 派生索引构建 ---------- */
+  function rebuildDateIndexes() {
+    if (!state.snapshot) return
+    idx.matchdays.clear()
+    const allCounts = new Map()
+    for (const l of state.snapshot.leagues) {
+      const counts = new Map()
+      for (const f of l.fixtures) {
+        const d = dateInTz(f.ko, state.tz)
+        counts.set(d, (counts.get(d) || 0) + 1)
+        allCounts.set(d, (allCounts.get(d) || 0) + 1)
+      }
+      idx.matchdays.set(
+        l.code,
+        [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, count]) => ({ date, count })),
+      )
+    }
+    idx.matchdays.set(
+      'all',
+      [...allCounts.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, count]) => ({ date, count })),
+    )
+    const favCounts = new Map()
+    const followedIds = getFollowedTeamIds()
+    if (followedIds.size) {
+      for (const l of state.snapshot.leagues) {
+        for (const f of l.fixtures) {
+          if (followedIds.has(String(f.home.id)) || followedIds.has(String(f.away.id))) {
+            const d = dateInTz(f.ko, state.tz)
+            favCounts.set(d, (favCounts.get(d) || 0) + 1)
+          }
+        }
+      }
+    }
+    idx.matchdays.set(
+      'fav',
+      [...favCounts.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([date, count]) => ({ date, count })),
+    )
+  }
+
+  function rebuildDataIndexes() {
+    if (!state.snapshot) return
+    idx.standings.clear()
+    idx.forms.clear()
+
+    for (const l of state.snapshot.leagues) {
+      for (const r of l.standings) {
+        idx.standings.set(`${l.code}:${r.team.id}`, r)
+      }
+      // 从已完赛场次计算每队近5场战绩（按开球时间升序取最后5场）
+      const perTeam = new Map()
+      for (const f of l.fixtures) {
+        if (f.status !== 'post' || f.home.score == null || f.away.score == null) continue
+        const pushRec = (teamId, gf, ga, oppName, ko) => {
+          const res = gf > ga ? 'W' : gf < ga ? 'L' : 'D'
+          const arr = perTeam.get(teamId) || []
+          arr.push({ res, score: `${gf}:${ga}`, opp: oppName, ko })
+          perTeam.set(teamId, arr)
+        }
+        pushRec(f.home.id, f.home.score, f.away.score, f.away.name, f.ko)
+        pushRec(f.away.id, f.away.score, f.home.score, f.home.name, f.ko)
+      }
+      for (const [teamId, arr] of perTeam.entries()) {
+        idx.forms.set(`${l.code}:${teamId}`, arr.slice(-5))
+      }
+    }
+    rebuildDateIndexes()
+  }
+
+  function buildSearchIndex() {
+    if (!state.snapshot) return
+    const items = []
+    const seenTeams = new Set()
+    const seenPlayers = new Set()
+    for (const l of state.snapshot.leagues) {
+      for (const t of l.teams) {
+        if (seenTeams.has(t.id)) continue
+        seenTeams.add(t.id)
+        const st = idx.standings.get(`${l.code}:${t.id}`)
+        items.push({
+          kind: 'team',
+          leagueCode: l.code,
+          leagueName: l.name,
+          teamId: t.id,
+          name: t.name,
+          en: t.en || '',
+          abbr: t.abbr || '',
+          logo: t.logo || '',
+          rank: st?.rank || null,
+          keyText: `${t.name} ${t.en || ''} ${t.abbr || ''}`.toLowerCase(),
+        })
+        for (const p of (t.roster || [])) {
+          if (seenPlayers.has(p.id)) continue
+          seenPlayers.add(p.id)
+          const zh = zhName(p)
+          items.push({
+            kind: 'player',
+            leagueCode: l.code,
+            leagueName: l.name,
+            teamId: t.id,
+            teamName: t.name,
+            playerId: p.id,
+            zh: zh || '',
+            name: p.name,
+            fullName: p.fullName || p.name,
+            pos: p.pos || '',
+            jersey: p.jersey || '',
+            keyText: `${zh || ''} ${p.name} ${p.fullName || ''} ${t.name}`.toLowerCase(),
+          })
+        }
+      }
+    }
+    idx.searchItems = items
+  }
+
+  /* ---------- 赛程查询与渲染 ---------- */
+  function getActiveFixtures() {
+    if (!state.snapshot) return []
+    if (state.league === 'fav') {
+      const followedIds = getFollowedTeamIds()
+      if (!followedIds.size) return []
+      return state.snapshot.leagues
+        .flatMap((l) => l.fixtures)
+        .filter((f) => followedIds.has(String(f.home.id)) || followedIds.has(String(f.away.id)))
+        .sort((a, b) => a.ko.localeCompare(b.ko))
+    }
+    const leagues = state.league === 'all' ? state.snapshot.leagues : [getLeague()].filter(Boolean)
+    return leagues.flatMap((l) => l.fixtures).sort((a, b) => a.ko.localeCompare(b.ko))
+  }
+
+  function getRecentWindowFixtures(all) {
+    const today = todayInTz(state.tz)
+    const minPreDate = shiftDate(today, -1)
+    const maxPreDate = shiftDate(today, 10)
+    const minPostDate = shiftDate(today, -4)
+
+    const live = []
+    const upcoming = []
+    const recentDone = []
+
+    for (const f of all) {
+      const d = dateInTz(f.ko, state.tz)
+      if (f.status === 'in') {
+        live.push(f)
+      } else if (f.status === 'pre') {
+        if (d >= minPreDate && d <= maxPreDate) upcoming.push(f)
+      } else if (f.status === 'post') {
+        if (d >= minPostDate && d <= today) recentDone.push(f)
+      }
+    }
+
+    // 若未来10天无比赛（如国际比赛日/休赛期），顺延取最近一批未开赛场次
+    let pickedUp = upcoming
+    if (!pickedUp.length) {
+      pickedUp = all.filter((f) => f.status === 'pre' && dateInTz(f.ko, state.tz) >= today).slice(0, 15)
+    }
+    // 若近4天无已完赛（如刚开赛前），回溯取最近10场已完赛
+    let pickedPost = recentDone
+    if (!pickedPost.length) {
+      pickedPost = all.filter((f) => f.status === 'post').slice(-10)
+    }
+
+    if (state.statusFilter === 'in') return live
+    if (state.statusFilter === 'pre') return pickedUp.slice(0, 28)
+    if (state.statusFilter === 'post') return pickedPost.slice(-20).reverse()
+
+    // 'ALL'：合并去重并按日期排序（优先展示近期赛程，最多约 32 场防止过长）
+    const merged = [...live, ...pickedUp.slice(0, 20), ...pickedPost.slice(-12)]
+    const seen = new Set()
+    const unique = merged.filter((f) => (seen.has(f.id) ? false : (seen.add(f.id), true)))
+    unique.sort((a, b) => {
+      if (a.status === 'in' && b.status !== 'in') return -1
+      if (b.status === 'in' && a.status !== 'in') return 1
+      return a.ko.localeCompare(b.ko)
+    })
+    return unique
+  }
+
+  function renderTabs() {
+    document.body.dataset.league = state.league
+    const today = todayInTz(state.tz)
+    const weekEnd = shiftDate(today, 7)
+
+    const countUpcoming = (l) => l.fixtures.filter((f) => {
+      if (f.status === 'in') return true
+      if (f.status !== 'pre') return false
+      const d = dateInTz(f.ko, state.tz)
+      return d >= today && d <= weekEnd
+    }).length
+
+    const totalWeek = state.snapshot.leagues.reduce((s, l) => s + countUpcoming(l), 0)
+    const followedIds = getFollowedTeamIds()
+    const favWeek = followedIds.size
+      ? state.snapshot.leagues.reduce((s, l) => s + l.fixtures.filter((f) => {
+          if (f.status !== 'in' && f.status !== 'pre') return false
+          if (f.status === 'pre') {
+            const d = dateInTz(f.ko, state.tz)
+            if (d < today || d > weekEnd) return false
+          }
+          return followedIds.has(String(f.home.id)) || followedIds.has(String(f.away.id))
+        }).length, 0)
+      : 0
+    const tabsData = [
+      { ...LEAGUE_META.all, count: totalWeek },
+      { ...LEAGUE_META.fav, count: state.auth.user ? favWeek : '登录', isFavTab: true },
+      ...state.snapshot.leagues.map((l) => ({
+        ...LEAGUE_META[l.code],
+        count: countUpcoming(l),
+      })),
+    ]
+
+    els.tabs.innerHTML = tabsData.map((t) => `
+      <button type="button" class="league-tab ${t.code === state.league ? 'active' : ''}" data-code="${t.code}" style="--tab-color:${t.color}">
+        <span class="tab-dot"></span>
+        <span class="tab-text">
+          <span>${t.isFavTab ? '★ ' : ''}${esc(t.name)}</span>
+          <span class="tab-en">${esc(t.en)}</span>
+        </span>
+        <span class="tab-count" title="${t.isFavTab ? '关注球队近7天待赛场次' : '近7天待赛场次'}">${esc(t.count)}</span>
+      </button>
+    `).join('')
+  }
+
+  function renderViewAndFilterControls(sourceFixtures) {
+    els.viewMode.querySelectorAll('.seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.view === state.view)
+    })
+    els.dateControls.hidden = state.view !== 'day'
+
+    const hasLive = sourceFixtures.some((f) => f.status === 'in')
+    if (state.statusFilter === 'in' && !hasLive) state.statusFilter = 'ALL'
+
+    const pills = [
+      { key: 'ALL', label: '全部' },
+      ...(hasLive ? [{ key: 'in', label: '直播中', cls: 'live-pill' }] : []),
+      { key: 'pre', label: '未开赛' },
+      { key: 'post', label: '已完赛' },
+    ]
+    els.statusFilter.innerHTML = pills.map((p) => `
+      <button type="button" class="filter-pill ${p.cls || ''} ${state.statusFilter === p.key ? 'active' : ''}" data-status="${p.key}">
+        ${esc(p.label)}
+      </button>
+    `).join('')
+  }
+
+  function renderMatchdayStrip() {
+    const days = idx.matchdays.get(state.league) || []
+    if (!days.length) {
+      els.prev.disabled = true
+      els.next.disabled = true
+      els.matchdayStrip.innerHTML = ''
+      return
+    }
+    const prevDay = [...days].reverse().find((d) => d.date < state.date)
+    const nextDay = days.find((d) => d.date > state.date)
+    els.prev.disabled = !prevDay
+    els.next.disabled = !nextDay
+    els.prev.dataset.target = prevDay ? prevDay.date : ''
+    els.next.dataset.target = nextDay ? nextDay.date : ''
+    els.prev.title = prevDay ? `上一比赛日：${prevDay.date}（${prevDay.count} 场）` : '没有更早的比赛日'
+    els.next.title = nextDay ? `下一比赛日：${nextDay.date}（${nextDay.count} 场）` : '没有更晚的比赛日'
+
+    // 围绕当前日期（或最近比赛日）截取 15 个比赛日展示
+    let centerIdx = days.findIndex((d) => d.date >= state.date)
+    if (centerIdx === -1) centerIdx = days.length - 1
+    const start = Math.max(0, Math.min(centerIdx - 6, days.length - 15))
+    const slice = days.slice(start, start + 15)
+
+    els.matchdayStrip.innerHTML = slice.map((d) => `
+      <button type="button" class="md-chip ${d.date === state.date ? 'active' : ''}" data-md="${d.date}">
+        <span>${fmtDateShort(d.date)}</span>
+        <span class="md-chip-count">${d.count}</span>
+      </button>
+    `).join('')
+  }
+
+  function renderFormDots(records) {
+    if (!records || !records.length) return '<span class="tv-extra">暂无记录</span>'
+    const mapText = { W: '胜', D: '平', L: '负' }
+    return `<span class="form-dots">${records.map((r) =>
+      `<span class="form-dot ${r.res}" title="对 ${esc(r.opp)} (${esc(r.score)})">${mapText[r.res]}</span>`
+    ).join('')}</span>`
+  }
+
+  function renderMatchExtra(f) {
+    const hSt = idx.standings.get(`${f.league}:${f.home.id}`)
+    const aSt = idx.standings.get(`${f.league}:${f.away.id}`)
+    const hForm = idx.forms.get(`${f.league}:${f.home.id}`) || []
+    const aForm = idx.forms.get(`${f.league}:${f.away.id}`) || []
+
+    // 从本赛季已完赛场次查同组交锋记录
+    const lg = getLeague(f.league)
+    const h2h = lg
+      ? lg.fixtures.filter((x) =>
+          x.id !== f.id && x.status === 'post' && x.home.score != null &&
+          ((x.home.id === f.home.id && x.away.id === f.away.id) || (x.home.id === f.away.id && x.away.id === f.home.id))
+        )
+      : []
+
+    const teamCard = (team, st, form) => `
+      <div class="extra-team-card">
+        <div class="extra-team-head">
+          <span class="extra-team-name">${esc(team.name)}</span>
+          <span class="extra-team-rank">${st ? `第 ${st.rank} 名 · ${st.pts} 分` : '暂无排名'}</span>
+        </div>
+        <div class="extra-team-stat">${st ? `${st.played}赛 ${st.w}胜${st.d}平${st.l}负 · 净胜球 ${st.gd}` : '暂无统计'}</div>
+        <div>${renderFormDots(form)}</div>
+      </div>`
+
+    const h2hHtml = h2h.length
+      ? h2h.map((x) => `<span>${dateInTz(x.ko, state.tz)} ${esc(x.home.name)} <strong>${x.home.score}:${x.away.score}</strong> ${esc(x.away.name)}</span>`).join(' · ')
+      : '本赛季暂无已完赛交锋'
+
+    return `<div class="match-extra">
+      <div class="match-extra-grid">
+        ${teamCard(f.home, hSt, hForm)}
+        ${teamCard(f.away, aSt, aForm)}
+      </div>
+      <div class="extra-h2h"><span class="extra-h2h-label">本季交锋：</span>${h2hHtml}</div>
+    </div>`
+  }
+
+  function renderMatchCard(f) {
+    const meta = LEAGUE_META[f.league] || LEAGUE_META.all
+    const isLive = f.status === 'in'
+    const isDone = f.status === 'post'
+    const stateName = isLive ? 'in' : isDone ? 'post' : 'pre'
+
+    let badge = ''
+    if (isLive) badge = `<span class="badge live">${f.clock ? `进行中 ${esc(f.clock)}` : '直播中'}</span>`
+    else if (isDone) badge = '<span class="badge done">已完赛</span>'
+    else if (f.timeTbd) badge = '<span class="badge tbd">时间待定</span>'
+    else badge = `<span class="badge pre">未开赛</span>`
+
+    const showScore = (isDone || isLive) && f.home.score != null && f.away.score != null
+    const scoreBox = showScore
+      ? `<div class="score-box">${f.home.score} : ${f.away.score}</div>`
+      : `<div class="score-box pending" title="开球时间（${esc(state.tz)}）">${f.timeTbd ? '待定' : fmtTime(f.ko, state.tz)}</div>`
+
+    const w = WATCH[f.league]
+    const ov = OVERSEAS_TV[f.league]
+    const chips = w ? w.platforms.map((p) =>
+      `<a class="platform-chip ${p.key}" href="${p.url}" target="_blank" rel="noopener">${p.icon} ${esc(p.name)}</a>`
+    ).join('') : ''
+    const twChip = ov?.tw
+      ? `<a class="platform-chip tw" href="${ov.tw.url}" target="_blank" rel="noopener" title="${esc(ov.tw.name)}">📡 台：${esc(ov.tw.short)}</a>`
+      : ''
+    const usLine = f.tv?.length ? `美本场 ${esc(f.tv.slice(0, 2).join(' / '))}` : (ov?.us ? esc(ov.us.short) : '')
+    const euLine = ov?.eu ? esc(ov.eu.short) : ''
+    const overseasText = [euLine, usLine].filter(Boolean).join(' · ')
+    const tvExtra = overseasText ? `<span class="tv-overseas-badge" title="欧美地区电视与流媒体转播参考">🌍 欧美：${overseasText}</span>` : ''
+    const logo = (src) => src
+      ? `<img class="team-logo" src="${esc(src)}" alt="" loading="lazy">`
+      : `<span class="team-logo team-logo-fallback">⚽</span>`
+
+    const expanded = state.expandedMatches.has(f.id)
+    const homeFav = isFav(f.league, f.home.id)
+    const awayFav = isFav(f.league, f.away.id)
+
+    return `<article class="match" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--match-accent:${meta.color}">
+      <div class="match-top">
+        <div class="match-meta-left">
+          ${(state.league === 'all' || state.league === 'fav') ? `<span class="league-pill">${esc(meta.name)}</span>` : ''}
+          ${badge}
+          ${f.venue ? `<span class="venue" title="${esc(f.venue)}">📍 ${esc(f.venue)}</span>` : ''}
+        </div>
+        <span>${fmtTime(f.ko, state.tz)}</span>
+      </div>
+      <div class="match-main">
+        <div class="team home ${f.home.win ? 'win' : ''}">
+          ${homeFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
+          <button type="button" class="team-name-btn" data-team="${esc(f.home.id)}" data-league="${esc(f.league)}" title="${esc(f.home.en || '')}">${esc(f.home.name)}</button>
+          ${logo(f.home.logo)}
+        </div>
+        ${scoreBox}
+        <div class="team away ${f.away.win ? 'win' : ''}">
+          ${logo(f.away.logo)}
+          <button type="button" class="team-name-btn" data-team="${esc(f.away.id)}" data-league="${esc(f.league)}" title="${esc(f.away.en || '')}">${esc(f.away.name)}</button>
+          ${awayFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
+        </div>
+      </div>
+      <div class="match-foot">
+        <div class="match-foot-left">${chips}${twChip}${tvExtra}</div>
+        <button type="button" class="match-expand-btn" data-expand="${esc(f.id)}" aria-expanded="${expanded}">
+          ${expanded ? '收起战绩 ▲' : '对比与交锋 ▾'}
+        </button>
+      </div>
+      ${expanded ? renderMatchExtra(f) : ''}
+    </article>`
+  }
+
+  function renderFixtures() {
+    if (state.league === 'fav' && !state.auth.user) {
+      renderViewAndFilterControls([])
+      els.dateControls.hidden = true
+      els.fixturesSummary.textContent = '登录后查看专属赛程'
+      els.fixtures.innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">⭐</div>
+          <div class="empty-text">登录账号后，可挑选并关注喜欢的五大联赛球队，在这里一站追踪它们的赛程与赛果。</div>
+          <div class="empty-actions">
+            <button type="button" class="empty-cta" data-action="open-auth">立即登录 / 注册</button>
+          </div>
+        </div>`
+      return
+    }
+    if (state.league === 'fav' && state.auth.favorites.size === 0) {
+      renderViewAndFilterControls([])
+      els.dateControls.hidden = true
+      els.fixturesSummary.textContent = '尚未关注任何球队'
+      els.fixtures.innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">⚽</div>
+          <div class="empty-text">你还没有关注任何球队，点击下方按钮从五大联赛中挑选心仪主队吧！</div>
+          <div class="empty-actions">
+            <button type="button" class="empty-cta" data-action="open-picker">+ 选择喜欢的球队</button>
+          </div>
+        </div>`
+      return
+    }
+
+    const all = getActiveFixtures()
+    renderViewAndFilterControls(all)
+
+    let list = []
+    if (state.view === 'day') {
+      els.datePicker.value = state.date
+      renderMatchdayStrip()
+      list = all.filter((f) => dateInTz(f.ko, state.tz) === state.date)
+      if (state.statusFilter !== 'ALL') {
+        list = list.filter((f) => f.status === state.statusFilter)
+      }
+      const meta = LEAGUE_META[state.league]
+      els.dateSummary.textContent = `${meta.name} · ${list.length} 场`
+      els.fixturesSummary.textContent = `${state.date} · 共 ${list.length} 场`
+    } else {
+      list = getRecentWindowFixtures(all)
+      const meta = LEAGUE_META[state.league]
+      els.fixturesSummary.textContent = `${meta.name} · 近期待赛与近期赛果（${list.length} 场）`
+    }
+
+    if (!list.length) {
+      const days = idx.matchdays.get(state.league) || []
+      const today = todayInTz(state.tz)
+      const nearest = days.find((d) => d.date >= today) || days[days.length - 1]
+      els.fixtures.innerHTML = `
+        <div class="empty">
+          <div class="empty-icon">📅</div>
+          <div class="empty-text">${state.view === 'day' ? `${esc(state.date)} 暂无符合条件的比赛` : '当前筛选下暂无比赛'}</div>
+          <div class="empty-actions">
+            ${state.statusFilter !== 'ALL' ? '<button type="button" class="empty-cta" data-action="reset-filter">显示全部状态</button>' : ''}
+            ${state.view === 'day' && nearest ? `<button type="button" class="empty-cta" data-action="jump-date" data-date="${nearest.date}">跳到最近比赛日 (${fmtDateShort(nearest.date)})</button>` : ''}
+            ${state.view === 'day' ? '<button type="button" class="empty-cta" data-action="to-recent">查看近期赛程</button>' : ''}
+          </div>
+        </div>`
+      return
+    }
+
+    // 按状态视图下的日期分组展示
+    const groups = new Map()
+    for (const f of list) {
+      const d = dateInTz(f.ko, state.tz)
+      const arr = groups.get(d) || []
+      arr.push(f)
+      groups.set(d, arr)
+    }
+
+    const html = []
+    for (const [d, matches] of groups.entries()) {
+      const hd = fmtDateHeading(d)
+      html.push(`
+        <div class="date-divider">
+          <div class="date-divider-left">
+            <span>${esc(hd.text)}</span>
+            ${hd.rel ? `<span class="date-rel">${hd.rel}</span>` : ''}
+          </div>
+          <span class="date-divider-count">${matches.length} 场</span>
+        </div>`)
+      for (const f of matches) html.push(renderMatchCard(f))
+    }
+    els.fixtures.innerHTML = html.join('')
+  }
+
+  /* ---------- 积分榜渲染 ---------- */
+  function renderStandings() {
+    els.standingsSeason.textContent = `${state.snapshot.season} 赛季`
+
+    if (state.league === 'fav') {
+      els.standingsOverview.hidden = true
+      els.standingsTableWrap.hidden = true
+      els.standingsLegend.hidden = true
+      if (!state.auth.user || !state.auth.favorites.size) {
+        els.standingsTitle.textContent = '我关注的球队 · 实时战绩'
+        els.favTeamsBoard.hidden = false
+        els.favTeamsBoard.innerHTML = `<div class="empty" style="grid-column:1/-1;padding:24px 12px">
+          <div class="empty-text">${state.auth.user ? '关注球队后，这里会展示每支球队的联赛排名、积分、近5场走势与下轮预告。' : '登录后即可在此查看关注球队的实时积分与下轮预告。'}</div>
+          <div class="empty-actions">
+            <button type="button" class="empty-cta" data-action="${state.auth.user ? 'open-picker' : 'open-auth'}">${state.auth.user ? '+ 选择喜欢的球队' : '立即登录 / 注册'}</button>
+          </div>
+        </div>`
+        return
+      }
+
+      const items = [...state.auth.favorites].map(findTeamInfo).filter(Boolean)
+      const allUpcoming = state.snapshot.leagues
+        .flatMap((lg) => lg.fixtures)
+        .filter((f) => f.status !== 'post')
+        .sort((a, b) => a.ko.localeCompare(b.ko))
+      els.standingsTitle.textContent = `我关注的球队（${items.length} 支）`
+      els.favTeamsBoard.hidden = false
+      els.favTeamsBoard.innerHTML = items.map(({ key, leagueCode, leagueName, team }) => {
+        const meta = LEAGUE_META[leagueCode]
+        const st = idx.standings.get(key)
+        const form = idx.forms.get(key) || []
+        const nextMatch = allUpcoming.find((f) => f.home.id === team.id || f.away.id === team.id) || null
+        let nextHtml = '本赛季暂无待赛'
+        if (nextMatch) {
+          const isHome = nextMatch.home.id === team.id
+          const opp = isHome ? nextMatch.away : nextMatch.home
+          const d = dateInTz(nextMatch.ko, state.tz).slice(5)
+          const t = nextMatch.timeTbd ? '待定' : fmtTime(nextMatch.ko, state.tz)
+          const compTag = LEAGUE_META[nextMatch.league]?.name || ''
+          nextHtml = `<span>下轮 ${compTag ? `[${esc(compTag)}] ` : ''}${d} ${t} · ${isHome ? '主' : '客'} vs <strong>${esc(opp.name)}</strong></span>`
+        }
+        return `<div class="fav-team-card" style="--fav-color:${meta.color}">
+          <div class="fav-card-head">
+            <div class="fav-card-team">
+              ${team.logo ? `<img src="${esc(team.logo)}" alt="" loading="lazy">` : ''}
+              <button type="button" class="fav-card-name-btn" data-team="${esc(team.id)}" data-league="${esc(leagueCode)}">${esc(team.name)}</button>
+            </div>
+            <span class="fav-card-league">${esc(leagueName)}</span>
+          </div>
+          <div class="fav-card-stats">
+            <div><div class="fav-card-stat-v">${st ? `#${st.rank}` : '-'}</div><div class="fav-card-stat-l">排名</div></div>
+            <div><div class="fav-card-stat-v">${st ? st.pts : '-'}</div><div class="fav-card-stat-l">积分</div></div>
+            <div><div class="fav-card-stat-v">${st ? `${st.w}-${st.d}-${st.l}` : '-'}</div><div class="fav-card-stat-l">胜平负</div></div>
+            <div><div class="fav-card-stat-v">${st ? esc(st.gd) : '-'}</div><div class="fav-card-stat-l">净胜球</div></div>
+          </div>
+          <div class="fav-card-next">${nextHtml}</div>
+          <div class="fav-card-foot">
+            ${renderFormDots(form)}
+            <div class="fav-card-actions">
+              <button type="button" class="fav-card-btn" data-team="${esc(team.id)}" data-league="${esc(leagueCode)}">阵容</button>
+              <button type="button" class="fav-card-btn unfollow" data-fav-toggle="${esc(key)}">取消关注</button>
+            </div>
+          </div>
+        </div>`
+      }).join('')
+      return
+    }
+
+    els.favTeamsBoard.hidden = true
+
+    if (state.league === 'all') {
+      els.standingsTitle.textContent = '各大赛事积分概览（前 4 名）'
+      els.standingsOverview.hidden = false
+      els.standingsTableWrap.hidden = true
+      els.standingsLegend.hidden = true
+
+      els.standingsOverview.innerHTML = state.snapshot.leagues.map((l) => {
+        const meta = LEAGUE_META[l.code]
+        return `<div class="ov-card" style="--ov-color:${meta.color}">
+          <div class="ov-head">
+            <span class="ov-title">${esc(l.name)}</span>
+            <button type="button" class="ov-more" data-goto-league="${l.code}">完整积分榜 ›</button>
+          </div>
+          <div class="ov-rows">
+            ${l.standings.slice(0, 4).map((r) => `
+              <div class="ov-row">
+                <span class="ov-rank">${r.rank}</span>
+                ${r.team.logo ? `<img src="${esc(r.team.logo)}" alt="" loading="lazy">` : ''}
+                <button type="button" class="ov-team-btn" data-team="${esc(r.team.id)}" data-league="${l.code}">${esc(r.team.name)}</button>
+                <span class="ov-pts">${r.pts}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>`
+      }).join('')
+      return
+    }
+
+    const l = getLeague()
+    els.standingsTitle.textContent = `${l.name}积分榜`
+    els.standingsOverview.hidden = true
+    els.standingsTableWrap.hidden = false
+    els.standingsLegend.hidden = false
+
+    const total = l.standings.length
+    els.standingsBody.innerHTML = l.standings.map((r) => {
+      const zoneCls = getZoneClass(l.code, r.rank, total)
+      const gdNum = Number(String(r.gd).replace('+', ''))
+      const gdCls = gdNum > 0 ? 'gd-pos' : gdNum < 0 ? 'gd-neg' : ''
+      const form = idx.forms.get(`${l.code}:${r.team.id}`) || []
+      return `<tr>
+        <td><span class="rank-badge ${zoneCls}">${r.rank}</span></td>
+        <td class="team-cell">
+          <div class="stand-team">
+            ${r.team.logo ? `<img src="${esc(r.team.logo)}" alt="" loading="lazy">` : ''}
+            <button type="button" class="stand-team-btn" data-team="${esc(r.team.id)}" data-league="${l.code}" title="${esc(r.team.en)}">${esc(r.team.name)}</button>
+            <button type="button" class="fav-star-btn ${isFav(l.code, r.team.id) ? 'is-fav' : ''}" data-fav-toggle="${esc(teamKey(l.code, r.team.id))}" title="${isFav(l.code, r.team.id) ? '取消关注' : '关注球队'}" aria-label="关注 ${esc(r.team.name)}">${isFav(l.code, r.team.id) ? '★' : '☆'}</button>
+          </div>
+        </td>
+        <td>${r.played}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td>
+        <td>${r.gf}</td><td>${r.ga}</td>
+        <td class="${gdCls}">${esc(r.gd)}</td>
+        <td class="col-form">${renderFormDots(form)}</td>
+        <td class="pts-cell">${r.pts}</td>
+      </tr>`
+    }).join('')
+
+    const rule = ZONE_RULES[l.code]
+    els.standingsLegend.innerHTML = rule
+      ? rule.zones.map((z) => `<span class="legend-item"><span class="legend-swatch ${z.cls}"></span>${esc(z.label)}</span>`).join('')
+      : ''
+  }
+
+  /* ---------- 右栏：在哪看 & 球队速查 ---------- */
+  function renderWatch() {
+    if (els.watchRegionTabs) {
+      els.watchRegionTabs.querySelectorAll('[data-region]').forEach((b) => {
+        const active = b.dataset.region === state.watchRegion
+        b.classList.toggle('active', active)
+        b.setAttribute('aria-selected', String(active))
+      })
+    }
+
+    const region = state.watchRegion
+    const isOverview = state.league === 'all' || state.league === 'fav'
+
+    if (isOverview) {
+      const followedIds = getFollowedTeamIds()
+      const favLeagues = state.league === 'fav' && followedIds.size
+        ? state.snapshot.leagues
+            .filter((lg) => lg.teams.some((t) => followedIds.has(String(t.id))))
+            .map((lg) => lg.code)
+        : LEAGUE_CODES
+      const showCodes = favLeagues.length ? favLeagues : LEAGUE_CODES
+      els.watchLeagueTag.textContent = state.league === 'fav' ? '关注赛事转播' : '全部赛事总览'
+
+      if (region === 'tw') {
+        els.watchInfo.innerHTML = showCodes.map((code) => {
+          const meta = LEAGUE_META[code]
+          const tw = OVERSEAS_TV[code]?.tw
+          if (!tw) return ''
+          return `<div class="watch-row">
+            <div class="watch-logo">📡</div>
+            <div class="watch-body">
+              <div class="watch-name">
+                <span>${esc(meta.name)} · ${esc(tw.short)}</span>
+                <span class="paid-tag">付费/订阅</span>
+              </div>
+              <div class="watch-desc">${esc(tw.desc)}</div>
+              <div class="watch-meta"><a href="${tw.url}" target="_blank" rel="noopener">前往官网 ↗</a></div>
+            </div>
+          </div>`
+        }).join('') +
+          '<div class="watch-note">台湾地区转播以 ELTA 爱尔达（MOD / ELTA.tv / Hami Video）与 DAZN 台湾当季公告为准。</div>'
+        return
+      }
+
+      if (region === 'euus') {
+        els.watchInfo.innerHTML = showCodes.map((code) => {
+          const meta = LEAGUE_META[code]
+          const ov = OVERSEAS_TV[code]
+          if (!ov) return ''
+          return `<div class="watch-row">
+            <div class="watch-logo">🌍</div>
+            <div class="watch-body">
+              <div class="watch-name"><span>${esc(meta.name)}</span></div>
+              <div class="watch-desc">
+                <div><strong>欧洲：</strong>${esc(ov.eu.short)}</div>
+                <div><strong>美国：</strong>${esc(ov.us.short)}</div>
+              </div>
+              <div class="watch-meta">
+                <a href="${ov.eu.url}" target="_blank" rel="noopener">欧洲官网 ↗</a>
+                <a href="${ov.us.url}" target="_blank" rel="noopener">美国官网 ↗</a>
+              </div>
+            </div>
+          </div>`
+        }).join('') +
+          '<div class="watch-note">各赛事在欧洲各国及美国由不同持权机构分地区转播，具体单场频道已在赛程卡「欧美：…」中结合 ESPN 美区转播标注。</div>'
+        return
+      }
+
+      els.watchInfo.innerHTML = showCodes.map((code) => {
+        const meta = LEAGUE_META[code]
+        const w = WATCH[code]
+        const p = w.platforms[0]
+        return `<div class="watch-row">
+          <div class="watch-logo">${p.icon}</div>
+          <div class="watch-body">
+            <div class="watch-name">
+              <span>${esc(meta.name)} · ${esc(p.name)}</span>
+              <span class="${p.paid ? 'paid-tag' : 'free-tag'}">${p.paid ? '付费/会员' : '免费为主'}</span>
+            </div>
+            <div class="watch-desc">${esc(w.note)}</div>
+            <div class="watch-meta"><a href="${p.url}" target="_blank" rel="noopener">前往平台官网 ↗</a></div>
+          </div>
+        </div>`
+      }).join('') +
+        '<div class="watch-note">平台版权按赛季变动，观看前请以平台当季公告为准。切换上方单一联赛标签可查看完整报道来源。</div>'
+      return
+    }
+
+    const meta = LEAGUE_META[state.league]
+    els.watchLeagueTag.textContent = meta.name
+
+    if (region === 'tw') {
+      const tw = OVERSEAS_TV[state.league]?.tw
+      els.watchInfo.innerHTML = tw ? `
+        <div class="watch-row">
+          <div class="watch-logo">📡</div>
+          <div class="watch-body">
+            <div class="watch-name">
+              <span>${esc(tw.name)}</span>
+              <span class="${tw.paid ? 'paid-tag' : 'free-tag'}">${tw.paid ? '付费/订阅' : '免费为主'}</span>
+            </div>
+            <div class="watch-desc">${esc(tw.desc)}</div>
+            <div class="watch-meta"><a href="${tw.url}" target="_blank" rel="noopener">前往官网 ↗</a></div>
+          </div>
+        </div>
+        <div class="watch-note">台湾地区体育台转播表随每轮赛程微调，请以 ELTA.tv / MOD / DAZN 当周节目表为准。</div>
+        <div class="watch-sources"><span>参考：</span><a href="${tw.url}" target="_blank" rel="noopener">${esc(tw.sourceLabel)} ↗</a></div>`
+        : '<div class="watch-note">暂无台湾地区公开转播资料。</div>'
+      return
+    }
+
+    if (region === 'euus') {
+      const ov = OVERSEAS_TV[state.league]
+      els.watchInfo.innerHTML = ov ? `
+        <div class="watch-row">
+          <div class="watch-logo">🇪🇺</div>
+          <div class="watch-body">
+            <div class="watch-name">
+              <span>${esc(ov.eu.name)}</span>
+              <span class="paid-tag">付费电视/OTT</span>
+            </div>
+            <div class="watch-desc">${esc(ov.eu.desc)}</div>
+            <div class="watch-meta"><a href="${ov.eu.url}" target="_blank" rel="noopener">前往欧洲持权平台 ↗</a></div>
+          </div>
+        </div>
+        <div class="watch-row">
+          <div class="watch-logo">🇺🇸</div>
+          <div class="watch-body">
+            <div class="watch-name">
+              <span>${esc(ov.us.name)}</span>
+              <span class="paid-tag">付费电视/流媒体</span>
+            </div>
+            <div class="watch-desc">${esc(ov.us.desc)}</div>
+            <div class="watch-meta"><a href="${ov.us.url}" target="_blank" rel="noopener">前往美国持权平台 ↗</a></div>
+          </div>
+        </div>
+        <div class="watch-note">美国单场实时频道（NBC / USA Net / ESPN+ / Paramount+ 等）已同步在左侧赛程卡中显示；欧洲各地区受属地版权限制。</div>`
+        : '<div class="watch-note">暂无欧美地区转播资料。</div>'
+      return
+    }
+
+    const w = WATCH[state.league]
+    els.watchInfo.innerHTML = w.platforms.map((p) => `
+      <div class="watch-row">
+        <div class="watch-logo">${p.icon}</div>
+        <div class="watch-body">
+          <div class="watch-name">
+            <span>${esc(p.name)}</span>
+            <span class="${p.paid ? 'paid-tag' : 'free-tag'}">${p.paid ? '付费/会员' : '免费为主'}</span>
+          </div>
+          <div class="watch-desc">${esc(p.desc)}</div>
+          <div class="watch-meta"><a href="${p.url}" target="_blank" rel="noopener">前往官网 ↗</a></div>
+        </div>
+      </div>`).join('') +
+      `<div class="watch-note">${esc(w.note)} 平台版权按赛季变动，购买/观看前请以平台当季公告为准。</div>` +
+      `<div class="watch-sources"><span>来源：</span>${w.sources.map((s) => `<a href="${s.url}" target="_blank" rel="noopener">${esc(s.label)} ↗</a>`).join('')}</div>`
+  }
+
+  function renderTeamList() {
+    const q = state.teamFilter.trim().toLowerCase()
+    const items = []
+
+    if (state.league === 'fav') {
+      if (state.auth.user) {
+        for (const key of state.auth.favorites) {
+          const info = findTeamInfo(key)
+          if (!info) continue
+          const { leagueCode, leagueName, team } = info
+          if (q && !`${team.name} ${team.en || ''} ${team.abbr || ''}`.toLowerCase().includes(q)) continue
+          const st = idx.standings.get(key)
+          items.push({ leagueCode, leagueName, team, rank: st?.rank ?? 99 })
+        }
+      }
+    } else {
+      const leagues = state.league === 'all' ? state.snapshot.leagues : [getLeague()].filter(Boolean)
+      const seen = new Set()
+      for (const l of leagues) {
+        for (const t of l.teams) {
+          if (state.league === 'all' && seen.has(t.id)) continue
+          seen.add(t.id)
+          if (q && !`${t.name} ${t.en || ''} ${t.abbr || ''}`.toLowerCase().includes(q)) continue
+          const st = idx.standings.get(`${l.code}:${t.id}`)
+          items.push({ leagueCode: l.code, leagueName: l.name, team: t, rank: st?.rank ?? 99 })
+        }
+      }
+    }
+    items.sort((a, b) => a.rank - b.rank || a.team.name.localeCompare(b.team.name, 'zh-CN'))
+    els.teamCount.textContent = `${items.length} 支球队`
+
+    const manageBtn = state.league === 'fav'
+      ? `<button type="button" class="team-manage-btn" data-action="${state.auth.user ? 'open-picker' : 'open-auth'}">${state.auth.user ? '+ 管理关注球队' : '登录后选择关注球队'}</button>`
+      : ''
+
+    if (!items.length) {
+      els.teamList.innerHTML = manageBtn + `<div class="search-empty">${state.league === 'fav' ? '暂无已关注球队' : '未找到匹配球队'}</div>`
+      return
+    }
+
+    els.teamList.innerHTML = manageBtn + items.map(({ leagueCode, leagueName, team, rank }) => {
+      const key = teamKey(leagueCode, team.id)
+      const fav = isFav(leagueCode, team.id)
+      return `<div class="team-item" data-team="${esc(team.id)}" data-league="${esc(leagueCode)}" role="button" tabindex="0">
+        <span class="team-item-left">
+          ${team.logo ? `<img src="${esc(team.logo)}" alt="" loading="lazy">` : ''}
+          <span class="team-item-name">${esc(team.name)}</span>
+        </span>
+        <span class="team-item-right">
+          <span class="team-item-rank">${(state.league === 'all' || state.league === 'fav') ? `${esc(leagueName)} · ` : ''}#${rank < 99 ? rank : '-'}</span>
+          <button type="button" class="fav-star-btn ${fav ? 'is-fav' : ''}" data-fav-toggle="${esc(key)}" title="${fav ? '取消关注' : '关注球队'}" aria-label="关注 ${esc(team.name)}">${fav ? '★' : '☆'}</button>
+        </span>
+      </div>`
+    }).join('')
+  }
+
+  function renderAll() {
+    renderFixtures()
+    renderStandings()
+    renderWatch()
+    renderTeamList()
+  }
+
+  /* ---------- 球队抽屉 ---------- */
+  function openTeam(teamId, leagueCode = state.league, highlightPlayerId = null) {
+    const targetLeague = (leagueCode === 'all' || leagueCode === 'fav') ? findTeamLeague(teamId) : leagueCode
+    const l = getLeague(targetLeague)
+    const t = l?.teams.find((x) => x.id === teamId)
+    if (!l || !t) return
+
+    const meta = LEAGUE_META[l.code]
+    state.drawer.open = true
+    state.drawer.leagueCode = l.code
+    state.drawer.teamId = t.id
+    state.drawer.tab = 'roster'
+    state.drawer.pos = 'ALL'
+    state.drawer.query = ''
+    state.drawer.highlightPlayerId = highlightPlayerId
+    els.playerSearch.value = ''
+
+    els.drawer.style.setProperty('--drawer-accent', meta.color)
+    els.drawerLogo.src = t.logo || ''
+    els.drawerLogo.style.display = t.logo ? '' : 'none'
+    els.drawerName.textContent = t.name
+    els.drawerLeagueTag.textContent = meta.name
+    els.drawerEn.textContent = `${t.en || ''}${t.coach ? ' · 主帅 ' + t.coach : ''}`
+    els.drawerEn.title = t.coachEn ? `主帅英文名：${t.coachEn}` : ''
+
+    const st = idx.standings.get(`${l.code}:${t.id}`)
+    const form = idx.forms.get(`${l.code}:${t.id}`) || []
+    els.drawerStats.innerHTML = `
+      <div class="stat-box"><div class="stat-val">${st ? `#${st.rank}` : '-'}</div><div class="stat-lbl">联赛排名</div></div>
+      <div class="stat-box"><div class="stat-val">${st ? st.pts : '-'}</div><div class="stat-lbl">积分</div></div>
+      <div class="stat-box"><div class="stat-val">${st ? `${st.w}-${st.d}-${st.l}` : '-'}</div><div class="stat-lbl">胜-平-负</div></div>
+      <div class="stat-box"><div class="stat-val">${st ? esc(st.gd) : '-'}</div><div class="stat-lbl">净胜球</div></div>
+      <div class="drawer-form-row">
+        <span>近5场状态</span>
+        ${renderFormDots(form)}
+      </div>`
+
+    els.overlay.hidden = false
+    els.drawer.hidden = false
+    updateDrawerFavBtn()
+    renderDrawerContent()
+
+    const scrollToHighlight = () => {
+      if (!highlightPlayerId) return
+      requestAnimationFrame(() => {
+        const el = els.drawerContent.querySelector(`[data-player-id="${CSS.escape(String(highlightPlayerId))}"]`)
+        if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      })
+    }
+
+    if (!Array.isArray(t.roster)) {
+      ensureLeagueRoster(l.code).then(() => {
+        if (state.drawer.open && state.drawer.leagueCode === l.code && state.drawer.teamId === t.id) {
+          renderDrawerContent()
+          scrollToHighlight()
+        }
+      })
+    } else {
+      ensurePlayerZh().then(() => {
+        if (state.drawer.open && state.drawer.leagueCode === l.code && state.drawer.teamId === t.id) {
+          renderDrawerContent()
+        }
+      })
+      scrollToHighlight()
+    }
+  }
+
+  function findTeamLeague(teamId) {
+    for (const l of state.snapshot.leagues) {
+      if (l.teams.some((t) => t.id === teamId)) return l.code
+    }
+    return LEAGUE_CODES[0]
+  }
+
+  function renderDrawerContent() {
+    const l = getLeague(state.drawer.leagueCode)
+    const t = l?.teams.find((x) => x.id === state.drawer.teamId)
+    if (!l || !t) return
+
+    els.drawerTabs.querySelectorAll('.drawer-tab').forEach((b) => {
+      const active = b.dataset.tab === state.drawer.tab
+      b.classList.toggle('active', active)
+      b.setAttribute('aria-selected', String(active))
+    })
+    els.drawerToolbar.hidden = state.drawer.tab !== 'roster'
+
+    if (state.drawer.tab === 'schedule') {
+      const teamFixtures = state.snapshot.leagues
+        .flatMap((lg) => lg.fixtures)
+        .filter((f) => f.home.id === t.id || f.away.id === t.id)
+        .sort((a, b) => a.ko.localeCompare(b.ko))
+      const done = teamFixtures.filter((f) => f.status === 'post').slice(-12).reverse()
+      const upcoming = teamFixtures.filter((f) => f.status !== 'post').slice(0, 16)
+
+      const renderRow = (f) => {
+        const isHome = f.home.id === t.id
+        const opp = isHome ? f.away : f.home
+        const d = dateInTz(f.ko, state.tz)
+        const compName = LEAGUE_META[f.league]?.name || ''
+        let resHtml = `<span class="team-sched-res pre">${f.timeTbd ? '待定' : fmtTime(f.ko, state.tz)}</span>`
+        if (f.status === 'post' && f.home.score != null && f.away.score != null) {
+          const gf = isHome ? f.home.score : f.away.score
+          const ga = isHome ? f.away.score : f.home.score
+          const res = gf > ga ? 'W' : gf < ga ? 'L' : 'D'
+          resHtml = `<span class="team-sched-res ${res}">${gf} : ${ga}</span>`
+        } else if (f.status === 'in') {
+          resHtml = `<span class="team-sched-res pre">${f.home.score ?? '-'}:${f.away.score ?? '-'}</span>`
+        }
+        return `<div class="team-sched-row">
+          <span class="team-sched-date">${d.slice(5)}</span>
+          ${compName ? `<span class="team-sched-ha">${esc(compName)}</span>` : ''}
+          <span class="team-sched-ha">${isHome ? '主' : '客'}</span>
+          <div class="team-sched-opp">
+            ${opp.logo ? `<img src="${esc(opp.logo)}" alt="" loading="lazy">` : ''}
+            <span>${esc(opp.name)}</span>
+          </div>
+          ${resHtml}
+        </div>`
+      }
+
+      els.drawerContent.innerHTML =
+        (upcoming.length ? `<div class="team-sched-section">即将开赛（${upcoming.length} 场）</div>${upcoming.map(renderRow).join('')}` : '') +
+        (done.length ? `<div class="team-sched-section">近期已完赛（${done.length} 场）</div>${done.map(renderRow).join('')}` : '') +
+        (!upcoming.length && !done.length ? '<div class="empty"><div class="empty-text">暂无赛程数据</div></div>' : '')
+      return
+    }
+
+    // 阵容视图
+    els.posFilters.querySelectorAll('.pos-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.pos === state.drawer.pos)
+    })
+
+    if (!Array.isArray(t.roster)) {
+      const cnt = t.rosterCount ? `（共 ${t.rosterCount} 人）` : ''
+      els.drawerContent.innerHTML = `<div class="empty"><div class="empty-icon">⏳</div><div class="empty-text">正在按需加载阵容数据${cnt}…</div></div>`
+      return
+    }
+
+    const q = state.drawer.query.trim().toLowerCase()
+    const filtered = t.roster.filter((p) => {
+      if (state.drawer.pos !== 'ALL' && p.pos !== state.drawer.pos) return false
+      if (!q) return true
+      const zh = zhName(p) || ''
+      return `${zh} ${p.name} ${p.fullName || ''} ${p.jersey || ''}`.toLowerCase().includes(q)
+    })
+
+    const groups = {}
+    for (const p of filtered) {
+      const g = p.pos || '其他'
+      ;(groups[g] = groups[g] || []).push(p)
+    }
+    const posRank = (g) => {
+      const i = GROUP_ORDER.indexOf(g)
+      return i === -1 ? 99 : i
+    }
+    const keys = Object.keys(groups).sort((a, b) => posRank(a) - posRank(b) || a.localeCompare(b))
+
+    const body = keys.map((g) => {
+      const title = `${POS_ZH[g] || g}${POS_ZH[g] ? ' · ' + g : ''} · ${groups[g].length} 人`
+      return `<div class="roster-group-title">${esc(title)}</div>` +
+        groups[g].map((p) => {
+          const zh = zhName(p)
+          const h = toCm(p.heightIn)
+          const w = toKg(p.weightLb)
+          const detail = [
+            p.age ? `${p.age}岁` : null,
+            p.dob || null,
+            h && w ? `${h}cm / ${w}kg` : null,
+            p.countryZh || p.citizenship || null,
+          ].filter(Boolean).join(' · ')
+          const isHl = state.drawer.highlightPlayerId && String(p.id) === String(state.drawer.highlightPlayerId)
+          return `<div class="player ${isHl ? 'highlight' : ''}" data-player-id="${esc(p.id)}">
+            <span class="player-jersey">${esc(p.jersey || '-')}</span>
+            <div class="player-body">
+              <div class="player-name-row">
+                <span class="player-name-zh ${zh ? '' : 'en-fallback'}">${esc(zh || p.name)}</span>
+                ${zh ? `<span class="player-name-en">${esc(p.fullName || p.name)}</span>`
+                     : '<span class="player-name-en">暂无中文译名，显示英文原名</span>'}
+                <span class="player-pos" data-pos="${esc(p.pos || '')}">${esc(POS_ZH[p.pos] || p.posName || p.pos || '-')}</span>
+              </div>
+              ${detail ? `<div class="player-detail">${esc(detail)}</div>` : ''}
+              ${p.espnUrl ? `<a class="player-link" href="${esc(p.espnUrl)}" target="_blank" rel="noopener">ESPN 球员资料 ↗</a>` : ''}
+            </div>
+          </div>`
+        }).join('')
+    }).join('')
+
+    const zhCount = state.playerZh ? t.roster.filter((p) => zhName(p)).length : 0
+    els.drawerContent.innerHTML =
+      (body || '<div class="empty"><div class="empty-text">没有匹配的球员</div></div>') +
+      `<div class="roster-note">
+        共 ${t.roster.length} 名球员（中文译名 ${zhCount} 人）。中文译名来自 Wikidata / 中文维基百科，按<strong>英文全名 + 出生日期</strong>校验后收录，繁体已转简体；
+        未被收录的球员保留 ESPN 英文原名，不做机器音译。完整资料以 <a href="https://www.espn.com/soccer/" target="_blank" rel="noopener">ESPN 球员卡 ↗</a> 为准。
+      </div>`
+  }
+
+  function closeTeam() {
+    state.drawer.open = false
+    els.overlay.hidden = true
+    els.drawer.hidden = true
+  }
+
+  /* ---------- 全局搜索 ---------- */
+  function runGlobalSearch(raw) {
+    const q = raw.trim().toLowerCase()
+    els.searchClear.hidden = !raw.length
+    if (!q) {
+      state.searchResults = []
+      state.searchActiveIdx = -1
+      els.searchResults.hidden = true
+      return
+    }
+
+    const teams = []
+    const players = []
+    for (const item of idx.searchItems) {
+      if (!item.keyText.includes(q)) continue
+      if (item.kind === 'team' && teams.length < 6) teams.push(item)
+      else if (item.kind === 'player' && players.length < 10) players.push(item)
+      if (teams.length >= 6 && players.length >= 10) break
+    }
+
+    state.searchResults = [...teams, ...players]
+    state.searchActiveIdx = state.searchResults.length ? 0 : -1
+
+    if (!state.searchResults.length) {
+      els.searchResults.innerHTML = '<div class="search-empty">未找到匹配的球队或球员</div>'
+      els.searchResults.hidden = false
+      return
+    }
+
+    let flatIdx = 0
+    const renderTeamItem = (it) => {
+      const i = flatIdx++
+      return `<div class="search-item ${i === state.searchActiveIdx ? 'active' : ''}" role="option" data-search-idx="${i}">
+        ${it.logo ? `<img src="${esc(it.logo)}" alt="">` : '<span class="search-item-avatar">队</span>'}
+        <div class="search-item-main">
+          <div class="search-item-title">${esc(it.name)}</div>
+          <div class="search-item-sub">${esc(it.en)}${it.rank ? ` · 第 ${it.rank} 名` : ''}</div>
+        </div>
+        <span class="search-item-tag">${esc(it.leagueName)}</span>
+      </div>`
+    }
+    const renderPlayerItem = (it) => {
+      const i = flatIdx++
+      return `<div class="search-item ${i === state.searchActiveIdx ? 'active' : ''}" role="option" data-search-idx="${i}">
+        <span class="search-item-avatar">${esc(it.jersey || POS_ZH[it.pos]?.[0] || '球')}</span>
+        <div class="search-item-main">
+          <div class="search-item-title">${esc(it.zh || it.name)}${it.zh ? ` <small style="font-weight:400;color:var(--ink-3)">${esc(it.name)}</small>` : ''}</div>
+          <div class="search-item-sub">${esc(it.teamName)}${it.pos ? ` · ${POS_ZH[it.pos] || it.pos}` : ''}</div>
+        </div>
+        <span class="search-item-tag">${esc(it.leagueName)}</span>
+      </div>`
+    }
+
+    els.searchResults.innerHTML =
+      (teams.length ? `<div class="search-group-label">球队 (${teams.length})</div>${teams.map(renderTeamItem).join('')}` : '') +
+      (players.length ? `<div class="search-group-label">球员 (${players.length})</div>${players.map(renderPlayerItem).join('')}` : '')
+    els.searchResults.hidden = false
+  }
+
+  function pickSearchItem(item) {
+    if (!item) return
+    els.searchResults.hidden = true
+    if (item.kind === 'team') {
+      openTeam(item.teamId, item.leagueCode, null)
+    } else {
+      openTeam(item.teamId, item.leagueCode, item.playerId)
+    }
+  }
+
+  /* ---------- 在线刷新（经 Worker 多源代理 + KV 缓存 + 防竞态） ---------- */
+  const SOURCE_LABEL = {
+    espn: 'ESPN',
+    uefa: 'UEFA 官方',
+    'api-football': 'API-Football',
+    openfootball: 'OpenFootball 兜底',
+    snapshot: 'R2 快照',
+  }
+
+  function normalizeClubKey(name) {
+    return String(name || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\b(fc|afc|cf|sc|sv|ac|as|ss|us|rc|cd|ud|sd|rcd|real club|olympique de|olympique)\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+  }
+
+  function mergeLiveEvents(leagueObj, rawEvents) {
+    const teamByEn = new Map()
+    const teamByNorm = new Map()
+    const teamById = new Map()
+    for (const t of leagueObj.teams) {
+      if (t.en) {
+        teamByEn.set(t.en.toLowerCase(), t)
+        const nk = normalizeClubKey(t.en)
+        if (nk) teamByNorm.set(nk, t)
+      }
+      if (t.id) teamById.set(String(t.id), t)
+    }
+    const normalizeTeam = (side) => {
+      const low = String(side.en || '').toLowerCase()
+      const alias = FALLBACK_NAME_ALIAS[low] || low
+      const matched =
+        teamById.get(String(side.id || '')) ||
+        teamByEn.get(low) ||
+        teamByEn.get(alias) ||
+        teamByNorm.get(normalizeClubKey(side.en))
+      return {
+        id: matched?.id || side.id,
+        name: matched?.name || side.en || '',
+        en: side.en || matched?.en || '',
+        abbr: side.abbr || matched?.abbr || '',
+        logo: side.logo || matched?.logo || null,
+        score: side.score ?? null,
+        win: side.win ?? null,
+      }
+    }
+    return rawEvents.map((ev) => ({
+      ...ev,
+      home: normalizeTeam(ev.home || {}),
+      away: normalizeTeam(ev.away || {}),
+    }))
+  }
+
+  function parseDirectEspnEvents(data, leagueCode) {
+    return (data.events || []).map((ev) => {
+      const c = ev.competitions?.[0]
+      if (!c) return null
+      const h = c.competitors?.find((x) => x.homeAway === 'home')
+      const a = c.competitors?.find((x) => x.homeAway === 'away')
+      if (!h || !a) return null
+      const stateType = c.status?.type?.state
+      const played = stateType === 'post' && c.status?.type?.completed
+      const hasScore = played || stateType === 'in'
+      return {
+        id: ev.id,
+        league: leagueCode,
+        ko: new Date(ev.date).toISOString(),
+        timeTbd: c.timeValid === false || undefined,
+        clock: stateType === 'in' ? (c.status?.displayClock || '') : undefined,
+        home: {
+          id: h.team?.id,
+          en: h.team?.displayName,
+          abbr: h.team?.abbreviation,
+          logo: h.team?.logo || h.team?.logos?.[0]?.href || null,
+          score: hasScore && h.score != null && h.score !== '' ? Number(h.score) : null,
+          win: played ? h.winner === true : null,
+        },
+        away: {
+          id: a.team?.id,
+          en: a.team?.displayName,
+          abbr: a.team?.abbreviation,
+          logo: a.team?.logo || a.team?.logos?.[0]?.href || null,
+          score: hasScore && a.score != null && a.score !== '' ? Number(a.score) : null,
+          win: played ? a.winner === true : null,
+        },
+        status: stateType,
+        statusText: c.status?.type?.description,
+        venue: c.venue?.fullName || null,
+        tv: [...new Set((c.broadcasts || []).flatMap((b) => [
+          ...(b.names || []),
+          ...(b.media?.shortName ? [b.media.shortName] : []),
+        ]))],
+      }
+    }).filter(Boolean)
+  }
+
+  const FALLBACK_NAME_ALIAS = {
+    // 欧冠 UEFA 官方缩写 -> ESPN 英文全名
+    paris: 'paris saint-germain',
+    'man city': 'manchester city',
+    'b. dortmund': 'borussia dortmund',
+    inter: 'internazionale',
+    'bayern münchen': 'bayern munich',
+    'fenerbahçe': 'fenerbahce',
+    stuttgart: 'vfb stuttgart',
+    atleti: 'atlético madrid',
+    'atletico madrid': 'atlético madrid',
+    'man utd': 'manchester united',
+    'bodø/glimt': 'bodo/glimt',
+    lask: 'lask linz',
+    porto: 'fc porto',
+    leipzig: 'rb leipzig',
+    roma: 'as roma',
+    shakhtar: 'shakhtar donetsk',
+    viking: 'viking fk',
+    psv: 'psv eindhoven',
+    feyenoord: 'feyenoord rotterdam',
+    sabah: 'sabah fk',
+    'slavia praha': 'slavia prague',
+    's. bratislava': 'slovan bratislava',
+    // 欧联 UEFA 官方缩写 -> ESPN 英文全名
+    bournemouth: 'afc bournemouth',
+    'ferencváros': 'ferencvaros',
+    leverkusen: 'bayer leverkusen',
+    'union sg': 'union st.-gilloise',
+    'beşiktaş': 'besiktas',
+    'n.e.c.': 'nec nijmegen',
+    hoffenheim: 'tsg hoffenheim',
+    'gnk dinamo': 'dinamo zagreb',
+    salzburg: 'rb salzburg',
+    'viktoria plzeň': 'viktoria plzen',
+    milan: 'ac milan',
+    rennes: 'stade rennais',
+    omonia: 'omonia nicosia',
+    celje: 'nk celje',
+    'sparta praha': 'sparta prague',
+    jagiellonia: 'jagiellonia bialystok',
+    'sturm graz': 'sk sturm graz',
+    celta: 'celta vigo',
+    'lillestrøm': 'lillestrom',
+    'lech poznań': 'lech poznan',
+    'h. beer-sheva': "hapoel be'er",
+    spurs: 'tottenham hotspur',
+  }
+
+  function mergeLiveStandings(leagueObj, rawRows) {
+    const teamByEn = new Map()
+    const teamById = new Map()
+    for (const t of leagueObj.teams) {
+      if (t.en) teamByEn.set(t.en.toLowerCase(), t)
+      if (t.id) teamById.set(String(t.id), t)
+    }
+    return rawRows.map((r) => {
+      const en = r.team?.en || ''
+      const low = en.toLowerCase()
+      const alias = FALLBACK_NAME_ALIAS[low] || low
+      const matched = teamById.get(String(r.team?.id || '')) || teamByEn.get(low) || teamByEn.get(alias)
+      return {
+        ...r,
+        team: {
+          id: matched?.id || r.team?.id || '',
+          name: matched?.name || en,
+          en: en || matched?.en || '',
+          abbr: r.team?.abbr || matched?.abbr || '',
+          logo: r.team?.logo || matched?.logo || null,
+        },
+      }
+    })
+  }
+
+  async function tryLiveRefresh(manual = false) {
+    if (!state.snapshot) return
+    if (refreshController) refreshController.abort()
+    refreshController = new AbortController()
+    const seq = ++refreshSeq
+
+    if (manual) els.refreshBtn.classList.add('spinning')
+
+    const baseDate = state.view === 'day' ? state.date : todayInTz(state.tz)
+    const prevYmd = shiftDate(baseDate, -1).replace(/-/g, '')
+    const ymd = baseDate.replace(/-/g, '')
+    const nextYmd = shiftDate(baseDate, 1).replace(/-/g, '')
+    const dateTokens = state.view === 'day'
+      ? (state.tz.startsWith('America/') ? `${ymd},${nextYmd}` : `${prevYmd},${ymd}`)
+      : `current,${ymd}`
+
+    const targetLeagues = (state.league === 'all' || state.league === 'fav')
+      ? state.snapshot.leagues
+      : [getLeague()].filter(Boolean)
+
+    try {
+      const fetchJson = async (url) => {
+        const res = await fetch(url, { signal: AbortSignal.any([refreshController.signal, AbortSignal.timeout(10000)]) })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.json()
+      }
+
+      const singleLeague = state.league !== 'all' && state.league !== 'fav' ? getLeague() : null
+      const tokenList = dateTokens.split(',').filter(Boolean)
+      const [sbResults, stResult] = await Promise.all([
+        Promise.allSettled(
+          targetLeagues.map(async (l) => {
+            const workerData = await fetchJson(`/api/live/scoreboard?league=${encodeURIComponent(l.code)}&dates=${encodeURIComponent(dateTokens)}`).catch(() => null)
+            // 若 Worker 命中实时上游（非降级），直接使用
+            if (workerData?.ok && !workerData.degraded) {
+              return { league: l, data: workerData }
+            }
+            // 若边缘节点被 ESPN 限制或已降级到 OpenFootball，优先在浏览器端尝试直连 ESPN CORS
+            try {
+              const payloads = await Promise.all(
+                tokenList.map((tok) => fetchJson(tok === 'current' ? `${ESPN_SITE}/${l.code}/scoreboard` : `${ESPN_SITE}/${l.code}/scoreboard?dates=${tok}`)),
+              )
+              const evMap = new Map()
+              for (const p of payloads) {
+                for (const ev of parseDirectEspnEvents(p, l.code)) evMap.set(ev.id, ev)
+              }
+              return { league: l, data: { ok: true, source: 'espn', degraded: false, events: [...evMap.values()] } }
+            } catch (_) {
+              // 浏览器直连 ESPN 也失败时，才回退到 Worker 返回的 OpenFootball 降级兜底
+              if (workerData?.ok && workerData.degraded) {
+                return { league: l, data: workerData }
+              }
+              throw new Error('all scoreboard sources failed')
+            }
+          }),
+        ),
+        singleLeague
+          ? fetchJson(`/api/live/standings?league=${encodeURIComponent(singleLeague.code)}`).catch(() => null)
+          : Promise.resolve(null),
+      ])
+      if (seq !== refreshSeq) return
+
+      let updatedCount = 0
+      let succeeded = false
+      let anyFreshLive = false
+      let anyDegraded = false
+      let liveSource = null
+
+      for (const r of sbResults) {
+        if (r.status !== 'fulfilled') continue
+        const { league: l, data } = r.value
+        if (!data?.ok) continue
+        succeeded = true
+        if (data.degraded) anyDegraded = true
+        else anyFreshLive = true
+        if (!liveSource && data.source) liveSource = data.source
+        if (!data.events?.length) continue
+        const normalized = mergeLiveEvents(l, data.events)
+        const byId = new Map(l.fixtures.map((f) => [f.id, f]))
+        const byMatchKey = new Map()
+        for (const f of l.fixtures) {
+          const dKey = String(f.ko || '').slice(0, 10)
+          if (dKey && f.home?.id && f.away?.id) {
+            byMatchKey.set(`${dKey}:${f.home.id}:${f.away.id}`, f)
+          }
+        }
+        for (const ev of normalized) {
+          const dKey = String(ev.ko || '').slice(0, 10)
+          const existing = byId.get(ev.id) || (dKey && ev.home?.id && ev.away?.id ? byMatchKey.get(`${dKey}:${ev.home.id}:${ev.away.id}`) : null)
+          // 降级兜底绝不把已完场赛事覆盖回未开赛
+          if (data.degraded && existing?.status === 'post' && ev.status !== 'post') continue
+          if (existing && existing.id !== ev.id) {
+            byId.set(existing.id, {
+              ...existing,
+              home: { ...existing.home, score: ev.home.score ?? existing.home.score, win: ev.home.win ?? existing.home.win },
+              away: { ...existing.away, score: ev.away.score ?? existing.away.score, win: ev.away.win ?? existing.away.win },
+              status: ev.status || existing.status,
+              statusText: ev.statusText || existing.statusText,
+            })
+          } else {
+            byId.set(ev.id, ev)
+          }
+          updatedCount++
+        }
+        l.fixtures = [...byId.values()].sort((a, b) => a.ko.localeCompare(b.ko))
+      }
+
+      if (singleLeague && stResult?.ok && Array.isArray(stResult.standings) && stResult.standings.length) {
+        succeeded = true
+        anyFreshLive = true
+        if (!liveSource && stResult.source) liveSource = stResult.source
+        singleLeague.standings = mergeLiveStandings(singleLeague, stResult.standings)
+      }
+
+      if (succeeded) {
+        state.live = anyFreshLive
+        state.liveDegraded = !anyFreshLive && anyDegraded
+        state.liveAt = new Date()
+        state.liveSource = liveSource || 'espn'
+        rebuildDataIndexes()
+        renderTabs()
+        renderFixtures()
+        if (state.league !== 'all') renderStandings()
+        updateBadge()
+        if (!els.statusPopover.hidden) renderStatusPopover()
+        if (manual) {
+          const srcName = SOURCE_LABEL[state.liveSource] || state.liveSource
+          showToast(
+            state.liveDegraded
+              ? `实时源暂不可用，已切换 ${srcName}（同步 ${updatedCount} 场）`
+              : (updatedCount ? `已通过 ${srcName} 同步最新赛程（更新 ${updatedCount} 场）` : `已连接 ${srcName}，数据已是最新`),
+          )
+        }
+      } else if (manual) {
+        showToast('在线接口暂不可用，继续显示本地快照')
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return
+      if (manual) showToast('在线接口暂不可用，继续显示本地快照')
+    } finally {
+      if (seq === refreshSeq) els.refreshBtn.classList.remove('spinning')
+      scheduleLivePoll()
+    }
+  }
+
+  function updateBadge() {
+    const d = new Date(state.snapshot.generatedAt)
+    const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    els.dataBadge.classList.toggle('is-live', state.live)
+    els.dataBadge.classList.toggle('is-degraded', state.liveDegraded)
+    const srcName = SOURCE_LABEL[state.liveSource] || 'ESPN'
+    if (state.live && state.liveAt) {
+      const ts = fmtTime(state.liveAt.toISOString(), state.tz)
+      els.dataBadge.textContent = `在线同步 ${ts} · ${srcName}`
+      els.dataBadge.title = `点击查看数据新鲜度详情（当前已同步 ${srcName}，基础快照 ${ds}）`
+    } else if (state.liveDegraded && state.liveAt) {
+      const ts = fmtTime(state.liveAt.toISOString(), state.tz)
+      els.dataBadge.textContent = `兜底模式 ${ts} · ${srcName}`
+      els.dataBadge.title = `实时源暂不可用，已切换 ${srcName}；点击查看详情`
+    } else {
+      els.dataBadge.textContent = `快照 ${ds} · ESPN`
+      els.dataBadge.title = `当前使用 ${ds} 生成的数据快照；点击查看新鲜度与多源状态`
+    }
+  }
+
+  function renderStatusPopover() {
+    const snapIso = state.snapshot?.generatedAt || null
+    const st = state.sourcesStatus
+    const modeLabel = state.live ? '实时同步' : (state.liveDegraded ? '降级兜底' : '静态快照')
+    const modeCls = state.live ? 'ok' : (state.liveDegraded ? 'warn' : '')
+    const activeSrc = SOURCE_LABEL[state.liveSource] || (state.live ? 'ESPN' : 'R2 快照')
+
+    const snapSize = st?.snapshotLite?.sizeBytes
+      ? fmtBytes(st.snapshotLite.sizeBytes)
+      : (st?.snapshot?.sizeBytes ? fmtBytes(st.snapshot.sizeBytes) : '')
+    const snapStorage = (st?.snapshotLite?.storage || st?.snapshot?.storage) === 'r2' ? 'R2 轻量' : 'Assets'
+    const snapMeta = [snapStorage, snapSize].filter(Boolean).join(' · ')
+
+    const cronLast = st?.cron?.lastRun
+    const cronText = cronLast?.at
+      ? `${cronLast.ok ? '成功' : '部分失败'} · ${esc(fmtRelativeAge(cronLast.at))}`
+      : '每日 04:00 自动运行'
+    const pollActive = hasActiveLiveMatch()
+    const pollText = pollActive ? '进行中 · 每 60s 自动刷新' : '空闲待机（有进行中比赛自动开启）'
+
+    const browserSyncText = state.liveAt
+      ? `${fmtTime(state.liveAt.toISOString(), state.tz)} <span class="sp-v-sub">(${esc(fmtRelativeAge(state.liveAt.toISOString()))})</span>`
+      : '<span class="sp-v-sub">尚未完成</span>'
+
+    const edgeSync = st?.lastEdgeLiveSync
+    const edgeSyncText = edgeSync?.at
+      ? `${esc(SOURCE_LABEL[edgeSync.source] || edgeSync.source)} · ${esc(fmtRelativeAge(edgeSync.at))}`
+      : (state.sourcesStatusLoading ? '<span class="sp-v-sub">检测中…</span>' : '<span class="sp-v-sub">暂无记录</span>')
+
+    const ofAvail = Boolean(st?.openfootball?.available)
+    const ofMeta = ofAvail
+      ? `就绪 · ${fmtBytes(st.openfootball.sizeBytes)} · 五大联赛`
+      : (state.sourcesStatusLoading ? '检测中…' : '未就绪')
+
+    const apifbOn = Boolean(st?.fallbacks?.apiFootball)
+    const apifbMeta = apifbOn
+      ? `已启用 (${st.apifb?.usedToday ?? 0}/${st.apifb?.dailyCap ?? 90})`
+      : '未配置 Key（可选）'
+
+    els.statusPopover.innerHTML = `
+      <div class="sp-head">
+        <span class="sp-title">数据新鲜度与多源状态</span>
+        <span class="sp-pill ${modeCls}">${esc(modeLabel)}</span>
+      </div>
+      <div class="sp-section">
+        <div class="sp-section-title">当前状态</div>
+        <div class="sp-kv-list">
+          <div class="sp-kv"><span class="sp-k">生效数据源</span><span class="sp-v">${esc(activeSrc)}</span></div>
+          <div class="sp-kv"><span class="sp-k">基础快照</span><span class="sp-v">${esc(fmtRelativeAge(snapIso))}${snapMeta ? ` <span class="sp-v-sub">(${esc(snapMeta)})</span>` : ''}</span></div>
+          <div class="sp-kv"><span class="sp-k">浏览器同步</span><span class="sp-v">${browserSyncText}</span></div>
+          <div class="sp-kv"><span class="sp-k">边缘节点同步</span><span class="sp-v">${edgeSyncText}</span></div>
+          <div class="sp-kv"><span class="sp-k">定时任务 (Cron)</span><span class="sp-v">${cronText}</span></div>
+          <div class="sp-kv"><span class="sp-k">实时轮询</span><span class="sp-v"><span class="sp-v-sub">${esc(pollText)}</span></span></div>
+        </div>
+      </div>
+      <div class="sp-section">
+        <div class="sp-section-title">多源降级链路</div>
+        <div class="sp-chain">
+          <div class="sp-src-row">
+            <span class="sp-src-left"><span class="sp-dot ok"></span><span class="sp-src-name">ESPN 主源</span></span>
+            <span class="sp-src-meta">边缘代理 + 浏览器直连</span>
+          </div>
+          <div class="sp-src-row">
+            <span class="sp-src-left"><span class="sp-dot ok"></span><span class="sp-src-name">UEFA 官方积分</span></span>
+            <span class="sp-src-meta">欧冠 / 欧联就绪</span>
+          </div>
+          <div class="sp-src-row">
+            <span class="sp-src-left"><span class="sp-dot ${ofAvail ? 'ok' : 'warn'}"></span><span class="sp-src-name">OpenFootball R2 兜底</span></span>
+            <span class="sp-src-meta">${esc(ofMeta)}</span>
+          </div>
+          <div class="sp-src-row">
+            <span class="sp-src-left"><span class="sp-dot ok"></span><span class="sp-src-name">Wikidata 主帅校准</span></span>
+            <span class="sp-src-meta">155 支球队已校准</span>
+          </div>
+          <div class="sp-src-row">
+            <span class="sp-src-left"><span class="sp-dot ${apifbOn ? 'ok' : 'off'}"></span><span class="sp-src-name">API-Football 扩展</span></span>
+            <span class="sp-src-meta">${esc(apifbMeta)}</span>
+          </div>
+        </div>
+      </div>
+      <div class="sp-section">
+        <div class="sp-section-title">Cloudflare 存储绑定</div>
+        <div class="sp-storage-tags">
+          <span class="sp-tag ${st?.storage?.r2 ? 'on' : ''}">R2 对象存储 ${st?.storage?.r2 ? '✓' : '—'}</span>
+          <span class="sp-tag ${st?.storage?.kv ? 'on' : ''}">KV 边缘缓存 ${st?.storage?.kv ? '✓' : '—'}</span>
+          <span class="sp-tag ${st?.storage?.d1 ? 'on' : ''}">D1 数据库 ${st?.storage?.d1 ? '✓' : '按需'}</span>
+        </div>
+      </div>
+      <div class="sp-foot">
+        <button type="button" class="sp-btn primary" data-sp-action="refresh">立即刷新赛程</button>
+        <button type="button" class="sp-btn" data-sp-action="recheck">重检状态</button>
+      </div>
+    `
+  }
+
+  async function fetchSourcesStatus() {
+    state.sourcesStatusLoading = true
+    if (!els.statusPopover.hidden) renderStatusPopover()
+    try {
+      const res = await fetch('/api/sources/status', { cache: 'no-store' })
+      if (res.ok) state.sourcesStatus = await res.json()
+    } catch (_) { /* 保持旧状态 */ }
+    finally {
+      state.sourcesStatusLoading = false
+      if (!els.statusPopover.hidden) renderStatusPopover()
+    }
+  }
+
+  function closeStatusPopover() {
+    if (!els.statusPopover.hidden) {
+      els.statusPopover.hidden = true
+      els.dataBadge.setAttribute('aria-expanded', 'false')
+    }
+  }
+
+  function toggleStatusPopover() {
+    const willOpen = els.statusPopover.hidden
+    if (!willOpen) {
+      closeStatusPopover()
+      return
+    }
+    els.statusPopover.hidden = false
+    els.dataBadge.setAttribute('aria-expanded', 'true')
+    renderStatusPopover()
+    fetchSourcesStatus()
+  }
+
+  /* ---------- 移动端底部毛玻璃滑动 Dock ---------- */
+  const DOCK_TABS = ['fixtures', 'standings', 'watch', 'teams', 'fav']
+
+  function setDockPillByIndex(idx, instant = false) {
+    if (!els.dockPill) return
+    if (instant) {
+      els.dockPill.style.transition = 'none'
+      els.dockPill.style.transform = `translate3d(${idx * 100}%, 0, 0)`
+      void els.dockPill.offsetWidth
+      els.dockPill.style.transition = ''
+    } else {
+      els.dockPill.style.transform = `translate3d(${idx * 100}%, 0, 0)`
+    }
+  }
+
+  function syncDockUI(tab = state.mobileTab, instant = false) {
+    const safeTab = DOCK_TABS.includes(tab) ? tab : 'fixtures'
+    state.mobileTab = safeTab
+    document.body.dataset.mobileTab = safeTab
+    if (!els.dockTrack) return
+    const items = els.dockTrack.querySelectorAll('.dock-item')
+    const activeIdx = Math.max(0, DOCK_TABS.indexOf(safeTab))
+    items.forEach((btn, i) => {
+      const active = i === activeIdx
+      btn.classList.toggle('active', active)
+      btn.classList.remove('is-hovering')
+      btn.setAttribute('aria-selected', String(active))
+    })
+    setDockPillByIndex(activeIdx, instant)
+  }
+
+  function activateMobileTab(tab, { scrollTop = true } = {}) {
+    if (!DOCK_TABS.includes(tab)) return
+    const changed = state.mobileTab !== tab
+    if (tab === 'fav') {
+      if (state.league !== 'fav') selectLeague('fav')
+      syncDockUI('fav')
+    } else {
+      if (state.league === 'fav') selectLeague('all')
+      syncDockUI(tab)
+    }
+    if (scrollTop && changed && window.matchMedia('(max-width: 760px)').matches) {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  function bindMobileDock() {
+    if (!els.mobileDock || !els.dockTrack || !els.dockPill) return
+    const items = [...els.dockTrack.querySelectorAll('.dock-item')]
+    if (!items.length) return
+
+    let dragging = false
+    let moved = false
+    let startX = 0
+    let pointerId = null
+    let hoverIdx = -1
+
+    const calcIndexFromClientX = (clientX) => {
+      const rect = els.dockTrack.getBoundingClientRect()
+      const rel = Math.max(0, Math.min(rect.width - 1, clientX - rect.left))
+      return Math.max(0, Math.min(items.length - 1, Math.floor((rel / rect.width) * items.length)))
+    }
+
+    const movePillToClientX = (clientX) => {
+      const rect = els.dockTrack.getBoundingClientRect()
+      const itemW = rect.width / items.length
+      const rawLeft = clientX - rect.left - itemW / 2
+      const clamped = Math.max(0, Math.min(rect.width - itemW, rawLeft))
+      els.dockPill.style.transform = `translate3d(${clamped}px, 0, 0)`
+      const idx = calcIndexFromClientX(clientX)
+      if (idx !== hoverIdx) {
+        hoverIdx = idx
+        items.forEach((b, i) => b.classList.toggle('is-hovering', i === idx))
+        if (moved && navigator.vibrate) {
+          try { navigator.vibrate(8) } catch (_) { /* 忽略不支持震动 */ }
+        }
+      }
+    }
+
+    els.dockTrack.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return
+      dragging = true
+      moved = false
+      startX = e.clientX
+      pointerId = e.pointerId
+      hoverIdx = calcIndexFromClientX(e.clientX)
+      try { els.dockTrack.setPointerCapture(pointerId) } catch (_) { /* 忽略 */ }
+    })
+
+    els.dockTrack.addEventListener('pointermove', (e) => {
+      if (!dragging || e.pointerId !== pointerId) return
+      if (!moved && Math.abs(e.clientX - startX) > 6) {
+        moved = true
+        els.mobileDock.classList.add('is-dragging')
+      }
+      if (moved) {
+        e.preventDefault()
+        movePillToClientX(e.clientX)
+      }
+    })
+
+    const finishDrag = (e) => {
+      if (!dragging || (pointerId !== null && e.pointerId !== pointerId)) return
+      const targetIdx = moved ? calcIndexFromClientX(e.clientX) : calcIndexFromClientX(e.clientX)
+      dragging = false
+      els.mobileDock.classList.remove('is-dragging')
+      items.forEach((b) => b.classList.remove('is-hovering'))
+      if (pointerId !== null) {
+        try { els.dockTrack.releasePointerCapture(pointerId) } catch (_) { /* 忽略 */ }
+      }
+      pointerId = null
+      hoverIdx = -1
+      const targetTab = items[targetIdx]?.dataset.dock
+      if (targetTab) activateMobileTab(targetTab)
+      else syncDockUI(state.mobileTab)
+    }
+
+    els.dockTrack.addEventListener('pointerup', finishDrag)
+    els.dockTrack.addEventListener('pointercancel', () => {
+      if (!dragging) return
+      dragging = false
+      moved = false
+      pointerId = null
+      hoverIdx = -1
+      els.mobileDock.classList.remove('is-dragging')
+      syncDockUI(state.mobileTab)
+    })
+
+    // 键盘可访问性回退
+    els.dockTrack.addEventListener('keydown', (e) => {
+      const curIdx = DOCK_TABS.indexOf(state.mobileTab)
+      if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        activateMobileTab(DOCK_TABS[(curIdx + 1) % DOCK_TABS.length])
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        activateMobileTab(DOCK_TABS[(curIdx - 1 + DOCK_TABS.length) % DOCK_TABS.length])
+      }
+    })
+  }
+
+  /* ---------- 导航与事件绑定 ---------- */
+  function selectLeague(code) {
+    if (!code || code === state.league) return
+    state.league = code
+    state.live = false
+    if (code === 'fav') {
+      syncDockUI('fav')
+    } else if (state.mobileTab === 'fav') {
+      syncDockUI('fixtures')
+    }
+    syncUrl()
+    renderTabs()
+    renderAll()
+    updateBadge()
+    tryLiveRefresh(false)
+  }
+
+  function gotoDate(iso, switchToDay = true) {
+    if (!iso) return
+    state.date = iso
+    if (switchToDay) state.view = 'day'
+    syncUrl()
+    renderFixtures()
+    tryLiveRefresh(false)
+  }
+
+  function bind() {
+    // 联赛切换（事件委托）
+    els.tabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-code]')
+      if (btn) selectLeague(btn.dataset.code)
+    })
+
+    // 视图切换 & 状态筛选
+    els.viewMode.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-view]')
+      if (!btn || btn.dataset.view === state.view) return
+      state.view = btn.dataset.view
+      syncUrl()
+      renderFixtures()
+    })
+    els.statusFilter.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-status]')
+      if (!btn) return
+      state.statusFilter = btn.dataset.status
+      renderFixtures()
+    })
+
+    // 日期控制与比赛日条
+    els.datePicker.addEventListener('change', (e) => { if (e.target.value) gotoDate(e.target.value) })
+    els.prev.addEventListener('click', () => { if (els.prev.dataset.target) gotoDate(els.prev.dataset.target) })
+    els.next.addEventListener('click', () => { if (els.next.dataset.target) gotoDate(els.next.dataset.target) })
+    els.today.addEventListener('click', () => gotoDate(todayInTz(state.tz)))
+    els.matchdayStrip.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-md]')
+      if (btn) gotoDate(btn.dataset.md)
+    })
+
+    // 赛程卡委托（打开球队 / 展开详情 / 空态快捷操作）
+    els.fixtures.addEventListener('click', (e) => {
+      const teamBtn = e.target.closest('[data-team]')
+      if (teamBtn) {
+        openTeam(teamBtn.dataset.team, teamBtn.dataset.league)
+        return
+      }
+      const expBtn = e.target.closest('[data-expand]')
+      if (expBtn) {
+        const id = expBtn.dataset.expand
+        const willExpand = !state.expandedMatches.has(id)
+        if (willExpand) state.expandedMatches.add(id)
+        else state.expandedMatches.delete(id)
+        const card = expBtn.closest('.match')
+        const fixture = card ? findFixtureById(id) : null
+        if (card && fixture) {
+          expBtn.setAttribute('aria-expanded', String(willExpand))
+          expBtn.textContent = willExpand ? '收起战绩 ▲' : '对比与交锋 ▾'
+          const oldExtra = card.querySelector('.match-extra')
+          if (oldExtra) oldExtra.remove()
+          if (willExpand) {
+            card.insertAdjacentHTML('beforeend', renderMatchExtra(fixture))
+          }
+        } else {
+          renderFixtures()
+        }
+        return
+      }
+      const actBtn = e.target.closest('[data-action]')
+      if (actBtn) {
+        const act = actBtn.dataset.action
+        if (act === 'reset-filter') { state.statusFilter = 'ALL'; renderFixtures() }
+        else if (act === 'jump-date') gotoDate(actBtn.dataset.date, true)
+        else if (act === 'to-recent') { state.view = 'recent'; syncUrl(); renderFixtures() }
+        else if (act === 'open-auth') openAuthModal('login')
+        else if (act === 'open-picker') openFavPicker()
+      }
+    })
+
+    // 我的关注战绩看板委托
+    els.favTeamsBoard.addEventListener('click', (e) => {
+      const actBtn = e.target.closest('[data-action]')
+      if (actBtn) {
+        if (actBtn.dataset.action === 'open-auth') openAuthModal('login')
+        else if (actBtn.dataset.action === 'open-picker') openFavPicker()
+        return
+      }
+      const favBtn = e.target.closest('[data-fav-toggle]')
+      if (favBtn) {
+        const [lc, tid] = favBtn.dataset.favToggle.split(':')
+        toggleFollow(lc, tid)
+        return
+      }
+      const tb = e.target.closest('[data-team]')
+      if (tb) openTeam(tb.dataset.team, tb.dataset.league)
+    })
+
+    // 积分榜委托
+    els.standingsOverview.addEventListener('click', (e) => {
+      const more = e.target.closest('[data-goto-league]')
+      if (more) { selectLeague(more.dataset.gotoLeague); return }
+      const tb = e.target.closest('[data-team]')
+      if (tb) openTeam(tb.dataset.team, tb.dataset.league)
+    })
+    els.standingsBody.addEventListener('click', (e) => {
+      const favBtn = e.target.closest('[data-fav-toggle]')
+      if (favBtn) {
+        const [lc, tid] = favBtn.dataset.favToggle.split(':')
+        toggleFollow(lc, tid)
+        return
+      }
+      const tb = e.target.closest('[data-team]')
+      if (tb) openTeam(tb.dataset.team, tb.dataset.league)
+    })
+
+    // 右栏转播地区切换、球队筛选 & 点击
+    els.watchRegionTabs?.addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-region]')
+      if (!tab || tab.dataset.region === state.watchRegion) return
+      state.watchRegion = tab.dataset.region
+      setStored(STORAGE_REGION, state.watchRegion)
+      renderWatch()
+    })
+    els.teamFilter.addEventListener('input', (e) => {
+      state.teamFilter = e.target.value
+      renderTeamList()
+    })
+    els.teamList.addEventListener('click', (e) => {
+      const actBtn = e.target.closest('[data-action]')
+      if (actBtn) {
+        if (actBtn.dataset.action === 'open-auth') openAuthModal('login')
+        else if (actBtn.dataset.action === 'open-picker') openFavPicker()
+        return
+      }
+      const favBtn = e.target.closest('[data-fav-toggle]')
+      if (favBtn) {
+        const [lc, tid] = favBtn.dataset.favToggle.split(':')
+        toggleFollow(lc, tid)
+        return
+      }
+      const tb = e.target.closest('[data-team]')
+      if (tb) openTeam(tb.dataset.team, tb.dataset.league)
+    })
+    els.teamList.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('team-item')) {
+        e.preventDefault()
+        openTeam(e.target.dataset.team, e.target.dataset.league)
+      }
+    })
+
+    // 抽屉交互
+    els.drawerFavBtn.addEventListener('click', () => {
+      if (state.drawer.leagueCode && state.drawer.teamId) {
+        toggleFollow(state.drawer.leagueCode, state.drawer.teamId)
+      }
+    })
+    els.drawerClose.addEventListener('click', closeTeam)
+    els.overlay.addEventListener('click', closeTeam)
+    els.drawerTabs.addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-tab]')
+      if (!tab || tab.dataset.tab === state.drawer.tab) return
+      state.drawer.tab = tab.dataset.tab
+      renderDrawerContent()
+    })
+    els.posFilters.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pos]')
+      if (!btn) return
+      state.drawer.pos = btn.dataset.pos
+      renderDrawerContent()
+    })
+    els.playerSearch.addEventListener('input', (e) => {
+      state.drawer.query = e.target.value
+      renderDrawerContent()
+    })
+
+    // 顶栏工具
+    els.tzSelect.addEventListener('change', (e) => {
+      state.tz = e.target.value
+      setStored(STORAGE_TZ, state.tz)
+      rebuildDateIndexes()
+      renderTabs()
+      renderFixtures()
+      if (state.drawer.open && state.drawer.tab === 'schedule') renderDrawerContent()
+      updateBadge()
+    })
+    els.refreshBtn.addEventListener('click', () => tryLiveRefresh(true))
+    els.dataBadge.addEventListener('click', toggleStatusPopover)
+    els.statusPopover.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-sp-action]')
+      if (!btn) return
+      if (btn.dataset.spAction === 'refresh') {
+        tryLiveRefresh(true)
+        fetchSourcesStatus()
+      } else if (btn.dataset.spAction === 'recheck') {
+        fetchSourcesStatus()
+        showToast('正在重新检测多源状态…')
+      }
+    })
+    els.shareBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(location.href)
+        showToast('分享链接已复制到剪贴板')
+      } catch (_) {
+        showToast('请直接复制浏览器地址栏链接')
+      }
+    })
+    els.themeToggle.addEventListener('click', toggleTheme)
+
+    // 账号 & 弹窗交互
+    els.loginBtn.addEventListener('click', () => openAuthModal('login'))
+    els.userMenuBtn.addEventListener('click', () => {
+      const open = els.userMenu.hidden
+      els.userMenu.hidden = !open
+      els.userMenuBtn.setAttribute('aria-expanded', String(open))
+    })
+    els.userMenu.addEventListener('click', (e) => {
+      const item = e.target.closest('[data-user-action]')
+      if (!item) return
+      els.userMenu.hidden = true
+      els.userMenuBtn.setAttribute('aria-expanded', 'false')
+      const act = item.dataset.userAction
+      if (act === 'view-favs') selectLeague('fav')
+      else if (act === 'manage-favs') openFavPicker()
+      else if (act === 'logout') handleLogout()
+    })
+    els.authClose.addEventListener('click', closeAuthModal)
+    els.authOverlay.addEventListener('click', closeAuthModal)
+    els.authTabs.addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-auth-mode]')
+      if (!tab || tab.dataset.authMode === state.auth.modalMode) return
+      state.auth.modalMode = tab.dataset.authMode
+      els.authError.hidden = true
+      syncAuthModalMode()
+    })
+    els.authPwToggle.addEventListener('click', () => {
+      const show = els.authPassword.type === 'password'
+      els.authPassword.type = show ? 'text' : 'password'
+      els.authPwToggle.textContent = show ? '隐藏' : '显示'
+    })
+    els.authForm.addEventListener('submit', handleAuthSubmit)
+
+    // 选队弹窗交互
+    els.favPickerClose.addEventListener('click', closeFavPicker)
+    els.favPickerCancel.addEventListener('click', closeFavPicker)
+    els.favPickerOverlay.addEventListener('click', closeFavPicker)
+    els.favPickerLeagues.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-picker-league]')
+      if (!btn) return
+      state.auth.pickerLeague = btn.dataset.pickerLeague
+      renderFavPicker()
+    })
+    els.favPickerSearch.addEventListener('input', (e) => {
+      state.auth.pickerQuery = e.target.value
+      renderFavPicker()
+    })
+    els.favPickerGrid.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-pick-key]')
+      if (!card) return
+      const k = card.dataset.pickKey
+      if (state.auth.pickerDraft.has(k)) {
+        state.auth.pickerDraft.delete(k)
+      } else {
+        if (state.auth.pickerDraft.size >= MAX_FAVORITES) {
+          showToast(`最多只能关注 ${MAX_FAVORITES} 支球队`)
+          return
+        }
+        state.auth.pickerDraft.add(k)
+      }
+      renderFavPicker()
+    })
+    els.favPickerSelected.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-unpick-key]')
+      if (!btn) return
+      state.auth.pickerDraft.delete(btn.dataset.unpickKey)
+      renderFavPicker()
+    })
+    els.favPickerSave.addEventListener('click', saveFavPicker)
+
+    // 全局搜索
+    bindMobileDock()
+    els.globalSearch.addEventListener('input', (e) => {
+      ensureAllRosters()
+      clearTimeout(searchTimer)
+      const val = e.target.value
+      searchTimer = setTimeout(() => runGlobalSearch(val), 100)
+    })
+    els.globalSearch.addEventListener('focus', () => {
+      ensureAllRosters()
+      if (els.globalSearch.value.trim()) runGlobalSearch(els.globalSearch.value)
+    })
+    els.globalSearch.addEventListener('keydown', (e) => {
+      if (els.searchResults.hidden || !state.searchResults.length) return
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        state.searchActiveIdx = (state.searchActiveIdx + 1) % state.searchResults.length
+        updateSearchHighlight()
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        state.searchActiveIdx = (state.searchActiveIdx - 1 + state.searchResults.length) % state.searchResults.length
+        updateSearchHighlight()
+      } else if (e.key === 'Enter' && state.searchActiveIdx >= 0) {
+        e.preventDefault()
+        pickSearchItem(state.searchResults[state.searchActiveIdx])
+      } else if (e.key === 'Escape') {
+        els.searchResults.hidden = true
+        els.globalSearch.blur()
+      }
+    })
+    els.searchClear.addEventListener('click', () => {
+      els.globalSearch.value = ''
+      runGlobalSearch('')
+      els.globalSearch.focus()
+    })
+    els.searchResults.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-search-idx]')
+      if (!row) return
+      pickSearchItem(state.searchResults[Number(row.dataset.searchIdx)])
+    })
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#globalSearchWrap')) els.searchResults.hidden = true
+      if (!e.target.closest('#statusWrap') && !els.statusPopover.hidden) {
+        closeStatusPopover()
+      }
+      if (!e.target.closest('#userMenuWrap') && !els.userMenu.hidden) {
+        els.userMenu.hidden = true
+        els.userMenuBtn.setAttribute('aria-expanded', 'false')
+      }
+    })
+
+    // 全局快捷键
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!els.searchResults.hidden) els.searchResults.hidden = true
+        if (!els.statusPopover.hidden) closeStatusPopover()
+        if (!els.userMenu.hidden) {
+          els.userMenu.hidden = true
+          els.userMenuBtn.setAttribute('aria-expanded', 'false')
+        }
+        if (!els.favPickerModal.hidden) closeFavPicker()
+        if (!els.authModal.hidden) closeAuthModal()
+        if (state.drawer.open) closeTeam()
+      } else if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
+        e.preventDefault()
+        els.globalSearch.focus()
+        els.globalSearch.select()
+      }
+    })
+
+    // 前后台切换时暂停/恢复自动轮询
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        clearTimeout(livePollTimer)
+        livePollTimer = null
+      } else if (hasActiveLiveMatch()) {
+        const stale = !state.liveAt || (Date.now() - state.liveAt.getTime() >= LIVE_POLL_MS)
+        if (stale) tryLiveRefresh(false)
+        else scheduleLivePoll()
+      }
+    })
+
+    // 回到顶部悬浮按钮（rAF 节流）
+    if (els.backTopBtn) {
+      let scrollRaf = 0
+      const syncBackTop = () => {
+        scrollRaf = 0
+        els.backTopBtn.classList.toggle('is-visible', window.scrollY > 420)
+      }
+      window.addEventListener('scroll', () => {
+        if (!scrollRaf) scrollRaf = requestAnimationFrame(syncBackTop)
+      }, { passive: true })
+      els.backTopBtn.addEventListener('click', () => {
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      })
+      syncBackTop()
+    }
+  }
+
+  function updateSearchHighlight() {
+    els.searchResults.querySelectorAll('.search-item').forEach((el) => {
+      const active = Number(el.dataset.searchIdx) === state.searchActiveIdx
+      el.classList.toggle('active', active)
+      if (active) el.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  /* ---------- 启动 ---------- */
+  async function init() {
+    initPrefsAndParams()
+    try {
+      const [liteRes] = await Promise.all([
+        fetch('data/snapshot-lite.json').catch(() => null),
+        loadAuthSession(),
+      ])
+      let res = liteRes
+      if (!res || !res.ok) {
+        res = await fetch('data/snapshot.json')
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      state.snapshot = await res.json()
+    } catch (_) {
+      els.fixtures.innerHTML = '<div class="empty"><div class="empty-icon">⚠️</div><div class="empty-text">数据快照加载失败，请通过本地服务器或线上域名访问（例如 <code>npx serve .</code>）。</div></div>'
+      return
+    }
+
+    rebuildDataIndexes()
+    buildSearchIndex()
+    els.datePicker.value = state.date
+    renderAuthUI()
+    renderTabs()
+    renderAll()
+    syncDockUI(state.league === 'fav' ? 'fav' : 'fixtures', true)
+    bind()
+    updateBadge()
+    scheduleLivePoll()
+    tryLiveRefresh(false)
+
+    // 注册 PWA Service Worker
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {})
+    }
+  }
+
+  init()
+})()

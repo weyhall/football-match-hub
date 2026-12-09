@@ -1,0 +1,28 @@
+name = "football-match-hub"
+account_id = "e9c0c6f7c7a57d1fab7a2e29a2e5fa28"
+main = "src/worker.js"
+compatibility_date = "2026-12-08"
+workers_dev = true
+
+routes = [
+  { pattern = "sport.1007.us.ci", custom_domain = true }
+]
+
+[observability]
+enabled = true
+
+[triggers]
+crons = ["0 20 * * *"]
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/data/snapshot.json", "/data/snapshot-lite.json", "/data/player-zh.json", "/data/openfootball-fallback.json", "/data/rosters/*"]
+
+[[kv_namespaces]]
+binding = "USERS_KV"
+id = "ebb8ecc26da6461a97b3cf2f0a1e9e12"
+
+[[r2_buckets]]
+binding = "DATA_R2"
+bucket_name = "football-match-hub-data"

@@ -1,0 +1,1092 @@
+const SESSION_COOKIE = 'fmh_session'
+const SESSION_TTL = 60 * 60 * 24 * 30 // 30 days
+const PBKDF2_ITERS = 100000
+const MAX_FAVORITES = 30
+const TEAM_KEY_RE = /^((eng|esp|ita|ger|fra)\.1|uefa\.(champions|europa)):\d{1,8}$/
+const USERNAME_RE = /^[\p{L}\p{N}_-]+$/u
+
+const ESPN_SITE = 'https://site.web.api.espn.com/apis/site/v2/sports/soccer'
+const ESPN_V2 = 'https://site.web.api.espn.com/apis/v2/sports/soccer'
+const UEFA_STANDINGS = 'https://standings.uefa.com/v1/standings'
+const APIFB_BASE = 'https://v3.football.api-sports.io'
+const SEASON = 2026
+const APIFB_DAILY_CAP = 90 // 为 100/天免费额度留安全余量
+
+const LEAGUE_CFG = {
+  'eng.1': { apifb: 39 },
+  'esp.1': { apifb: 140 },
+  'ita.1': { apifb: 135 },
+  'ger.1': { apifb: 78 },
+  'fra.1': { apifb: 61 },
+  'uefa.champions': { uefa: 1, apifb: 2 },
+  'uefa.europa': { uefa: 14, apifb: 3 },
+}
+
+const R2_DATA_PATHS = {
+  '/data/snapshot.json': 'snapshot.json',
+  '/data/snapshot-lite.json': 'snapshot-lite.json',
+  '/data/player-zh.json': 'player-zh.json',
+  '/data/openfootball-fallback.json': 'openfootball-fallback.json',
+}
+
+const OPENFOOTBALL_LEAGUES = new Set(['eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1'])
+const OPENFOOTBALL_FILES = [
+  { code: 'eng.1', file: 'en.1.json' },
+  { code: 'esp.1', file: 'es.1.json' },
+  { code: 'ita.1', file: 'it.1.json' },
+  { code: 'ger.1', file: 'de.1.json' },
+  { code: 'fra.1', file: 'fr.1.json' },
+]
+const CRON_SCHEDULE = '0 20 * * *'
+
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    },
+  })
+}
+
+function parseCookies(request) {
+  const raw = request.headers.get('Cookie') || ''
+  const out = {}
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx === -1) continue
+    const k = part.slice(0, idx).trim()
+    const v = part.slice(idx + 1).trim()
+    if (k) out[k] = decodeURIComponent(v)
+  }
+  return out
+}
+
+function makeSessionCookie(token, isHttps, maxAge = SESSION_TTL) {
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${maxAge}`,
+  ]
+  if (isHttps) parts.push('Secure')
+  return parts.join('; ')
+}
+
+function toHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function fromHex(hex) {
+  const len = hex.length / 2
+  const out = new Uint8Array(len)
+  for (let i = 0; i < len; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  }
+  return out
+}
+
+function randomHex(byteLength) {
+  const buf = new Uint8Array(byteLength)
+  crypto.getRandomValues(buf)
+  return toHex(buf)
+}
+
+async function sha256Hex(str) {
+  const data = new TextEncoder().encode(str)
+  const digest = await crypto.subtle.digest('SHA-256', data)
+  return toHex(new Uint8Array(digest))
+}
+
+async function derivePasswordHash(password, saltHex) {
+  const enc = new TextEncoder()
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  )
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: fromHex(saltHex),
+      iterations: PBKDF2_ITERS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256,
+  )
+  return toHex(new Uint8Array(bits))
+}
+
+async function verifyPassword(password, saltHex, expectedHex) {
+  const derivedHex = await derivePasswordHash(password, saltHex)
+  const a = fromHex(derivedHex)
+  const b = fromHex(expectedHex)
+  if (a.byteLength !== b.byteLength) return false
+  return crypto.subtle.timingSafeEqual(a, b)
+}
+
+function validateUsername(raw) {
+  if (typeof raw !== 'string') return { ok: false, error: '请输入用户名' }
+  const trimmed = raw.trim()
+  if (trimmed.length < 2 || trimmed.length > 24) {
+    return { ok: false, error: '用户名长度需为 2–24 个字符' }
+  }
+  if (!USERNAME_RE.test(trimmed)) {
+    return { ok: false, error: '用户名仅支持中英文、数字、下划线或短横线' }
+  }
+  return { ok: true, username: trimmed, key: trimmed.toLowerCase() }
+}
+
+function validatePassword(raw) {
+  if (typeof raw !== 'string' || raw.length < 6 || raw.length > 64) {
+    return { ok: false, error: '密码长度需为 6–64 个字符' }
+  }
+  return { ok: true, password: raw }
+}
+
+function sanitizeFavorites(arr) {
+  const out = []
+  const seen = new Set()
+  for (const item of arr) {
+    if (typeof item !== 'string' || !TEAM_KEY_RE.test(item)) return null
+    if (!seen.has(item)) {
+      seen.add(item)
+      out.push(item)
+    }
+    if (out.length > MAX_FAVORITES) return null
+  }
+  return out
+}
+
+async function readJsonBody(request) {
+  const ct = request.headers.get('Content-Type') || ''
+  if (!ct.includes('application/json')) return null
+  try {
+    return await request.json()
+  } catch (_) {
+    return null
+  }
+}
+
+async function createSession(env, user, isHttps) {
+  const token = randomHex(32)
+  const tokenHash = await sha256Hex(token)
+  await env.USERS_KV.put(
+    `session:${tokenHash}`,
+    JSON.stringify({ usernameLower: user.username.toLowerCase(), username: user.username }),
+    { expirationTtl: SESSION_TTL },
+  )
+  return makeSessionCookie(token, isHttps, SESSION_TTL)
+}
+
+async function getAuthedUser(request, env) {
+  const cookies = parseCookies(request)
+  const token = cookies[SESSION_COOKIE]
+  if (!token) return null
+  const tokenHash = await sha256Hex(token)
+  const session = await env.USERS_KV.get(`session:${tokenHash}`, 'json')
+  if (!session?.usernameLower) return null
+  const user = await env.USERS_KV.get(`user:${session.usernameLower}`, 'json')
+  if (!user) return null
+  return { tokenHash, usernameLower: session.usernameLower, user }
+}
+
+/* ---------- R2 静态数据托管（含 Cloudflare Edge Cache） ---------- */
+async function serveDataFromR2(request, env, key, ctx) {
+  if (!env.DATA_R2) return env.ASSETS.fetch(request)
+  let cache = null
+  let cacheKey = null
+  try {
+    cache = caches?.default || null
+    if (cache) {
+      cacheKey = new Request(request.url, { method: 'GET' })
+      const cached = await cache.match(cacheKey)
+      if (cached) {
+        const etag = cached.headers.get('ETag')
+        const inm = request.headers.get('If-None-Match')
+        if (inm && etag && inm === etag) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              ETag: etag,
+              'Cache-Control': cached.headers.get('Cache-Control') || 'public, max-age=300',
+              'X-Storage-Source': 'r2-edge',
+            },
+          })
+        }
+        const headers = new Headers(cached.headers)
+        headers.set('X-Storage-Source', 'r2-edge')
+        return new Response(cached.body, { status: cached.status, headers })
+      }
+    }
+  } catch (_) { /* 本地/无 Cache API 环境回退直读 R2 */ }
+
+  try {
+    const obj = await env.DATA_R2.get(key)
+    if (!obj) return env.ASSETS.fetch(request)
+    const etag = obj.httpEtag
+    const inm = request.headers.get('If-None-Match')
+    if (inm && etag && inm === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          'Cache-Control': 'public, max-age=300',
+          'X-Storage-Source': 'r2',
+        },
+      })
+    }
+    const headers = new Headers()
+    obj.writeHttpMetadata(headers)
+    headers.set('Content-Type', 'application/json; charset=utf-8')
+    if (etag) headers.set('ETag', etag)
+    headers.set('Cache-Control', 'public, max-age=300')
+    headers.set('X-Storage-Source', 'r2')
+    const res = new Response(obj.body, { status: 200, headers })
+    if (cache && cacheKey) {
+      try {
+        const toCache = res.clone()
+        if (ctx?.waitUntil) ctx.waitUntil(cache.put(cacheKey, toCache))
+        else await cache.put(cacheKey, toCache)
+      } catch (_) { /* 忽略边缘缓存写入失败 */ }
+    }
+    return res
+  } catch (_) {
+    return env.ASSETS.fetch(request)
+  }
+}
+
+/* ---------- 多源实时数据代理 + KV 缓存 ---------- */
+function parseScore(s) {
+  if (s == null || s === '') return null
+  const v = typeof s === 'object' ? (s.value ?? s.displayValue) : s
+  if (v == null || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+function normalizeEspnEvents(data, leagueCode) {
+  return (data.events || []).map((ev) => {
+    const c = ev.competitions?.[0]
+    if (!c) return null
+    const h = c.competitors?.find((x) => x.homeAway === 'home')
+    const a = c.competitors?.find((x) => x.homeAway === 'away')
+    if (!h || !a) return null
+    const stateType = c.status?.type?.state
+    const played = stateType === 'post' && c.status?.type?.completed
+    const hasScore = played || stateType === 'in'
+    return {
+      id: ev.id,
+      league: leagueCode,
+      ko: new Date(ev.date).toISOString(),
+      timeTbd: c.timeValid === false || undefined,
+      clock: stateType === 'in' ? (c.status?.displayClock || '') : undefined,
+      home: {
+        id: h.team?.id,
+        en: h.team?.displayName,
+        abbr: h.team?.abbreviation,
+        logo: h.team?.logo || h.team?.logos?.[0]?.href || null,
+        score: hasScore ? parseScore(h.score) : null,
+        win: played ? h.winner === true : null,
+      },
+      away: {
+        id: a.team?.id,
+        en: a.team?.displayName,
+        abbr: a.team?.abbreviation,
+        logo: a.team?.logo || a.team?.logos?.[0]?.href || null,
+        score: hasScore ? parseScore(a.score) : null,
+        win: played ? a.winner === true : null,
+      },
+      status: stateType,
+      statusText: c.status?.type?.description,
+      venue: c.venue?.fullName || null,
+      tv: [...new Set((c.broadcasts || []).flatMap((b) => [
+        ...(b.names || []),
+        ...(b.media?.shortName ? [b.media.shortName] : []),
+      ]))],
+    }
+  }).filter(Boolean)
+}
+
+async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 8000) {
+  const headers = {
+    'Accept': 'application/json',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    ...(init.headers || {}),
+  }
+  const res = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
+async function consumeApiFootballQuota(env) {
+  if (!env.API_FOOTBALL_KEY || !env.USERS_KV) return false
+  const day = new Date().toISOString().slice(0, 10)
+  const key = `apifb:daily:${day}`
+  const cur = Number((await env.USERS_KV.get(key)) || '0')
+  if (cur >= APIFB_DAILY_CAP) return false
+  await env.USERS_KV.put(key, String(cur + 1), { expirationTtl: 60 * 60 * 36 })
+  return true
+}
+
+function mapApiFootballStatus(short) {
+  if (['FT', 'AET', 'PEN'].includes(short)) return 'post'
+  if (['1H', 'HT', '2H', 'ET', 'BT', 'P', 'LIVE', 'INT'].includes(short)) return 'in'
+  return 'pre'
+}
+
+async function fetchApiFootballScoreboard(env, leagueCode, tokens) {
+  const cfg = LEAGUE_CFG[leagueCode]
+  if (!cfg?.apifb) return null
+  const dateTok = tokens.find((t) => /^\d{8}$/.test(t)) || new Date().toISOString().slice(0, 10).replace(/-/g, '')
+  const isoDate = `${dateTok.slice(0, 4)}-${dateTok.slice(4, 6)}-${dateTok.slice(6, 8)}`
+  if (!(await consumeApiFootballQuota(env))) return null
+  const data = await fetchJsonWithTimeout(
+    `${APIFB_BASE}/fixtures?league=${cfg.apifb}&season=${SEASON}&date=${isoDate}`,
+    { headers: { 'x-apisports-key': env.API_FOOTBALL_KEY } },
+  )
+  return (data.response || []).map((f) => {
+    const st = mapApiFootballStatus(f.fixture?.status?.short)
+    const hg = f.goals?.home
+    const ag = f.goals?.away
+    return {
+      id: `apifb-${f.fixture?.id}`,
+      league: leagueCode,
+      ko: new Date(f.fixture?.date).toISOString(),
+      clock: st === 'in' && f.fixture?.status?.elapsed ? `${f.fixture.status.elapsed}'` : undefined,
+      home: {
+        id: String(f.teams?.home?.id || ''),
+        en: f.teams?.home?.name,
+        logo: f.teams?.home?.logo || null,
+        score: hg != null ? Number(hg) : null,
+        win: st === 'post' ? Boolean(f.teams?.home?.winner) : null,
+      },
+      away: {
+        id: String(f.teams?.away?.id || ''),
+        en: f.teams?.away?.name,
+        logo: f.teams?.away?.logo || null,
+        score: ag != null ? Number(ag) : null,
+        win: st === 'post' ? Boolean(f.teams?.away?.winner) : null,
+      },
+      status: st,
+      statusText: f.fixture?.status?.long || '',
+      venue: f.fixture?.venue?.name || null,
+      tv: [],
+    }
+  })
+}
+
+async function fetchApiFootballStandings(env, leagueCode) {
+  const cfg = LEAGUE_CFG[leagueCode]
+  if (!cfg?.apifb || !(await consumeApiFootballQuota(env))) return null
+  const data = await fetchJsonWithTimeout(
+    `${APIFB_BASE}/standings?league=${cfg.apifb}&season=${SEASON}`,
+    { headers: { 'x-apisports-key': env.API_FOOTBALL_KEY } },
+  )
+  const rows = data.response?.[0]?.league?.standings?.[0] || []
+  if (!rows.length) return null
+  return rows.map((r) => ({
+    rank: Number(r.rank),
+    team: { en: r.team?.name || '', logo: r.team?.logo || null },
+    played: Number(r.all?.played || 0),
+    w: Number(r.all?.win || 0),
+    d: Number(r.all?.draw || 0),
+    l: Number(r.all?.lose || 0),
+    gf: Number(r.all?.goals?.for || 0),
+    ga: Number(r.all?.goals?.against || 0),
+    gd: (r.goalsDiff > 0 ? `+${r.goalsDiff}` : String(r.goalsDiff ?? 0)),
+    pts: Number(r.points || 0),
+  }))
+}
+
+async function recordEdgeSync(env, source, league, kind) {
+  if (!env.USERS_KV) return
+  try {
+    await env.USERS_KV.put(
+      'live:meta:lastSync',
+      JSON.stringify({ at: new Date().toISOString(), source, league, kind }),
+      { expirationTtl: 60 * 60 * 24 * 7 },
+    )
+  } catch (_) { /* 忽略元信息写入失败 */ }
+}
+
+async function loadOpenFootball(env, url) {
+  if (env.DATA_R2) {
+    try {
+      const obj = await env.DATA_R2.get('openfootball-fallback.json')
+      if (obj) return await obj.json()
+    } catch (_) { /* 继续尝试静态资产 */ }
+  }
+  if (env.ASSETS) {
+    try {
+      const res = await env.ASSETS.fetch(new URL('/data/openfootball-fallback.json', url))
+      if (res.ok) return await res.json()
+    } catch (_) { /* 不可用 */ }
+  }
+  return null
+}
+
+function localDateTimeToUtcIso(dateStr, timeStr, league) {
+  const safeTime = /^\d{2}:\d{2}$/.test(timeStr || '') ? timeStr : '15:00'
+  const month = Number(String(dateStr || '').slice(5, 7)) || 1
+  const isSummer = month >= 4 && month <= 10
+  // 英国: GMT(+0) / BST(+1)；欧陆: CET(+1) / CEST(+2)
+  const offsetHours = league === 'eng.1' ? (isSummer ? 1 : 0) : (isSummer ? 2 : 1)
+  const utcMs = Date.parse(`${dateStr}T${safeTime}:00Z`) - offsetHours * 3600 * 1000
+  return Number.isNaN(utcMs) ? `${dateStr}T${safeTime}:00Z` : new Date(utcMs).toISOString()
+}
+
+function expandTargetDates(rawDates) {
+  const out = new Set()
+  const fmt = (ms) => new Date(ms).toISOString().slice(0, 10)
+  for (const token of rawDates) {
+    if (token === 'current') {
+      const now = Date.now()
+      out.add(fmt(now - 86400 * 1000))
+      out.add(fmt(now))
+      out.add(fmt(now + 86400 * 1000))
+    } else if (/^\d{8}$/.test(token)) {
+      out.add(`${token.slice(0, 4)}-${token.slice(4, 6)}-${token.slice(6, 8)}`)
+    }
+  }
+  return out
+}
+
+async function getOpenFootballEvents(env, url, league, rawDates) {
+  if (!OPENFOOTBALL_LEAGUES.has(league)) return null
+  const data = await loadOpenFootball(env, url)
+  const lg = data?.leagues?.[league]
+  if (!lg || !Array.isArray(lg.matches)) return null
+
+  const targetDates = expandTargetDates(rawDates)
+  const events = []
+  for (const m of lg.matches) {
+    if (!m.date || !targetDates.has(m.date)) continue
+    const hasFt = Array.isArray(m.ft) && m.ft.length === 2
+    const hScore = hasFt ? Number(m.ft[0]) : null
+    const aScore = hasFt ? Number(m.ft[1]) : null
+    const slug = `${m.team1 || ''}-${m.team2 || ''}`.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)
+    events.push({
+      id: `of-${league}-${m.date}-${slug}`,
+      league,
+      ko: localDateTimeToUtcIso(m.date, m.time, league),
+      round: m.round || null,
+      home: {
+        en: m.team1 || '',
+        score: hScore,
+        win: hasFt ? hScore > aScore : null,
+      },
+      away: {
+        en: m.team2 || '',
+        score: aScore,
+        win: hasFt ? aScore > hScore : null,
+      },
+      status: hasFt ? 'post' : 'pre',
+      statusText: hasFt ? '完场' : '未开赛',
+      venue: null,
+      tv: [],
+    })
+  }
+  return { syncedAt: data.syncedAt || null, season: data.season || null, events }
+}
+
+async function handleOpenFootballFallback(env, url) {
+  const league = url.searchParams.get('league') || ''
+  if (!OPENFOOTBALL_LEAGUES.has(league)) {
+    return json({ ok: false, error: '该赛事暂无 OpenFootball 兜底数据' }, 404)
+  }
+  const rawDates = (url.searchParams.get('dates') || 'current').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 4)
+  if (!rawDates.length || !rawDates.every((d) => d === 'current' || /^\d{8}$/.test(d))) {
+    return json({ ok: false, error: '无效的日期参数' }, 400)
+  }
+  const res = await getOpenFootballEvents(env, url, league, rawDates)
+  if (!res) {
+    return json({ ok: false, error: 'OpenFootball 兜底文件暂不可用' }, 503)
+  }
+  return json({
+    ok: true,
+    source: 'openfootball',
+    degraded: true,
+    cached: true,
+    season: res.season,
+    updatedAt: res.syncedAt,
+    events: res.events,
+  })
+}
+
+async function handleLiveScoreboard(env, url) {
+  const league = url.searchParams.get('league') || ''
+  if (!LEAGUE_CFG[league]) return json({ error: '无效的联赛代码' }, 400)
+  const rawDates = (url.searchParams.get('dates') || 'current').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 2)
+  if (!rawDates.length || !rawDates.every((d) => d === 'current' || /^\d{8}$/.test(d))) {
+    return json({ error: '无效的日期参数' }, 400)
+  }
+
+  const cacheKey = `live:sb:${league}:${rawDates.join(',')}`
+  if (env.USERS_KV) {
+    const cached = await env.USERS_KV.get(cacheKey, 'json')
+    if (cached) return json({ ...cached, cached: true })
+  }
+
+  let events = null
+  let source = null
+  try {
+    const payloads = await Promise.all(
+      rawDates.map((d) => {
+        const u = d === 'current'
+          ? `${ESPN_SITE}/${league}/scoreboard`
+          : `${ESPN_SITE}/${league}/scoreboard?dates=${d}`
+        return fetchJsonWithTimeout(u)
+      }),
+    )
+    const map = new Map()
+    for (const data of payloads) {
+      for (const ev of normalizeEspnEvents(data, league)) map.set(ev.id, ev)
+    }
+    events = [...map.values()]
+    source = 'espn'
+  } catch (_) {
+    // ESPN 失败时按需降级到 API-Football（若配置了 API_FOOTBALL_KEY）
+    try {
+      const fb = await fetchApiFootballScoreboard(env, league, rawDates)
+      if (fb) {
+        events = fb
+        source = 'api-football'
+      }
+    } catch (_) { /* 继续降级 */ }
+  }
+
+  if (!events) {
+    // Fallback #2: OpenFootball R2 静态兜底（标记 degraded: true，避免阻断浏览器直连 ESPN）
+    const ofRes = await getOpenFootballEvents(env, url, league, rawDates)
+    if (ofRes) {
+      return json({
+        ok: true,
+        source: 'openfootball',
+        degraded: true,
+        cached: true,
+        updatedAt: ofRes.syncedAt,
+        events: ofRes.events,
+      })
+    }
+    return json({ ok: false, fallback: 'snapshot', source: 'snapshot', events: [] })
+  }
+
+  const todayYmd = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+  const isNearToday = rawDates.includes('current') || rawDates.includes(todayYmd)
+  const ttl = isNearToday ? 90 : 600
+  const payload = { ok: true, source, degraded: false, cached: false, updatedAt: new Date().toISOString(), events }
+  if (env.USERS_KV) {
+    await env.USERS_KV.put(cacheKey, JSON.stringify(payload), { expirationTtl: ttl })
+    await recordEdgeSync(env, source, league, 'scoreboard')
+  }
+  return json(payload)
+}
+
+async function handleLiveStandings(env, url) {
+  const league = url.searchParams.get('league') || ''
+  const cfg = LEAGUE_CFG[league]
+  if (!cfg) return json({ error: '无效的联赛代码' }, 400)
+
+  const cacheKey = `live:st:${league}`
+  if (env.USERS_KV) {
+    const cached = await env.USERS_KV.get(cacheKey, 'json')
+    if (cached) return json({ ...cached, cached: true })
+  }
+
+  let standings = null
+  let source = null
+  try {
+    const stData = await fetchJsonWithTimeout(`${ESPN_V2}/${league}/standings?season=${SEASON}`)
+    const entries = stData.children?.[0]?.standings?.entries || []
+    if (!entries.length) throw new Error('empty standings')
+    standings = entries.map((e, i) => {
+      const stat = (n) => e.stats?.find((s) => s.name === n)?.displayValue
+      const t = e.team
+      return {
+        rank: Number(stat('rank') || i + 1),
+        team: { id: t.id, en: t.displayName, abbr: t.abbreviation, logo: t.logos?.[0]?.href || t.logo || null },
+        played: Number(stat('gamesPlayed') || 0),
+        w: Number(stat('wins') || 0),
+        d: Number(stat('ties') || 0),
+        l: Number(stat('losses') || 0),
+        gf: Number(stat('pointsFor') || 0),
+        ga: Number(stat('pointsAgainst') || 0),
+        gd: stat('pointDifferential') || '0',
+        pts: Number(stat('points') || 0),
+      }
+    }).sort((a, b) => a.rank - b.rank)
+    source = 'espn'
+  } catch (_) {
+    // 欧冠 / 欧联降级到 UEFA 官方公开积分接口
+    if (cfg.uefa) {
+      try {
+        const uefaData = await fetchJsonWithTimeout(
+          `${UEFA_STANDINGS}?competitionId=${cfg.uefa}&seasonYear=${SEASON + 1}`,
+          { headers: { 'User-Agent': 'Mozilla/5.0' } },
+        )
+        const items = uefaData?.[0]?.items || []
+        if (items.length) {
+          standings = items.map((it) => ({
+            rank: Number(it.rank),
+            team: { en: it.team?.internationalName || '' },
+            played: Number(it.played || 0),
+            w: Number(it.won || 0),
+            d: Number(it.drawn || 0),
+            l: Number(it.lost || 0),
+            gf: Number(it.goalsFor || 0),
+            ga: Number(it.goalsAgainst || 0),
+            gd: it.goalDifference > 0 ? `+${it.goalDifference}` : String(it.goalDifference ?? 0),
+            pts: Number(it.points || 0),
+          })).sort((a, b) => a.rank - b.rank)
+          source = 'uefa'
+        }
+      } catch (_) { /* 继续尝试下一兜底 */ }
+    }
+    if (!standings) {
+      try {
+        const fb = await fetchApiFootballStandings(env, league)
+        if (fb) {
+          standings = fb
+          source = 'api-football'
+        }
+      } catch (_) { /* 降级到静态快照 */ }
+    }
+  }
+
+  if (!standings) {
+    return json({ ok: false, fallback: 'snapshot', source: 'snapshot', standings: [] })
+  }
+
+  const payload = { ok: true, source, cached: false, updatedAt: new Date().toISOString(), standings }
+  if (env.USERS_KV) {
+    await env.USERS_KV.put(cacheKey, JSON.stringify(payload), { expirationTtl: 300 })
+    await recordEdgeSync(env, source, league, 'standings')
+  }
+  return json(payload)
+}
+
+async function handleLiveEnrich(env, url) {
+  if (!env.API_FOOTBALL_KEY) return json({ enabled: false })
+  const league = url.searchParams.get('league') || ''
+  const teamName = (url.searchParams.get('team') || '').trim()
+  const cfg = LEAGUE_CFG[league]
+  if (!cfg || !teamName) return json({ error: '参数无效' }, 400)
+
+  const slug = `${league}_${teamName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+  const r2Key = `cache/enrich/${slug}.json`
+  if (env.DATA_R2) {
+    const obj = await env.DATA_R2.get(r2Key)
+    if (obj) {
+      const data = await obj.json()
+      if (Date.now() - new Date(data.updatedAt || 0).getTime() < 86400 * 1000) {
+        return json({ enabled: true, cached: true, ...data })
+      }
+    }
+  }
+
+  if (!(await consumeApiFootballQuota(env))) {
+    return json({ enabled: true, quotaReached: true })
+  }
+  try {
+    const teamSearch = await fetchJsonWithTimeout(
+      `${APIFB_BASE}/teams?search=${encodeURIComponent(teamName)}`,
+      { headers: { 'x-apisports-key': env.API_FOOTBALL_KEY } },
+    )
+    const fbTeamId = teamSearch.response?.[0]?.team?.id
+    if (!fbTeamId) return json({ enabled: true, found: false })
+    if (!(await consumeApiFootballQuota(env))) return json({ enabled: true, quotaReached: true })
+
+    const [coachRes, squadRes] = await Promise.all([
+      fetchJsonWithTimeout(`${APIFB_BASE}/coachs?team=${fbTeamId}`, { headers: { 'x-apisports-key': env.API_FOOTBALL_KEY } }),
+      fetchJsonWithTimeout(`${APIFB_BASE}/players/squads?team=${fbTeamId}`, { headers: { 'x-apisports-key': env.API_FOOTBALL_KEY } }),
+    ])
+    const payload = {
+      updatedAt: new Date().toISOString(),
+      source: 'api-football',
+      coach: coachRes.response?.[0]?.name || null,
+      players: (squadRes.response?.[0]?.players || []).map((p) => ({
+        name: p.name,
+        photo: p.photo || null,
+        number: p.number || null,
+      })),
+    }
+    if (env.DATA_R2) {
+      await env.DATA_R2.put(r2Key, JSON.stringify(payload), { httpMetadata: { contentType: 'application/json' } })
+    }
+    return json({ enabled: true, cached: false, ...payload })
+  } catch (_) {
+    return json({ enabled: true, error: '补充数据源暂不可用' }, 502)
+  }
+}
+
+async function handleSourcesStatus(env) {
+  let apifbUsedToday = null
+  const [snapHead, liteHead, ofHead, lastEdgeLiveSync, lastCronRun, apifbCountRaw] = await Promise.all([
+    env.DATA_R2 ? env.DATA_R2.head('snapshot.json').catch(() => null) : Promise.resolve(null),
+    env.DATA_R2 ? env.DATA_R2.head('snapshot-lite.json').catch(() => null) : Promise.resolve(null),
+    env.DATA_R2 ? env.DATA_R2.head('openfootball-fallback.json').catch(() => null) : Promise.resolve(null),
+    env.USERS_KV ? env.USERS_KV.get('live:meta:lastSync', 'json').catch(() => null) : Promise.resolve(null),
+    env.USERS_KV ? env.USERS_KV.get('cron:meta:lastRun', 'json').catch(() => null) : Promise.resolve(null),
+    (env.API_FOOTBALL_KEY && env.USERS_KV)
+      ? env.USERS_KV.get(`apifb:daily:${new Date().toISOString().slice(0, 10)}`).catch(() => null)
+      : Promise.resolve(null),
+  ])
+  if (env.API_FOOTBALL_KEY && env.USERS_KV) {
+    apifbUsedToday = Number(apifbCountRaw || '0')
+  }
+  return json({
+    checkedAt: new Date().toISOString(),
+    primary: 'espn',
+    snapshot: {
+      storage: snapHead ? 'r2' : 'assets',
+      uploadedAt: snapHead?.uploaded ? new Date(snapHead.uploaded).toISOString() : null,
+      sizeBytes: snapHead?.size ?? null,
+      etag: snapHead?.httpEtag || snapHead?.etag || null,
+    },
+    snapshotLite: {
+      available: Boolean(liteHead),
+      storage: liteHead ? 'r2' : 'assets',
+      uploadedAt: liteHead?.uploaded ? new Date(liteHead.uploaded).toISOString() : null,
+      sizeBytes: liteHead?.size ?? null,
+    },
+    openfootball: {
+      available: Boolean(ofHead),
+      storage: ofHead ? 'r2' : 'assets',
+      uploadedAt: ofHead?.uploaded ? new Date(ofHead.uploaded).toISOString() : null,
+      sizeBytes: ofHead?.size ?? null,
+      leagues: [...OPENFOOTBALL_LEAGUES],
+    },
+    lastEdgeLiveSync: lastEdgeLiveSync || null,
+    cron: {
+      enabled: true,
+      schedule: CRON_SCHEDULE,
+      lastRun: lastCronRun || null,
+    },
+    fallbacks: {
+      uefaOfficial: true,
+      openfootball: Boolean(ofHead),
+      apiFootball: Boolean(env.API_FOOTBALL_KEY),
+      wikidataCoaches: true,
+    },
+    storage: {
+      kv: Boolean(env.USERS_KV),
+      r2: Boolean(env.DATA_R2),
+      d1: Boolean(env.DB),
+    },
+    apifb: env.API_FOOTBALL_KEY ? { usedToday: apifbUsedToday, dailyCap: APIFB_DAILY_CAP } : null,
+  })
+}
+
+async function checkAuthRateLimit(request, env, action) {
+  if (!env.USERS_KV) return { allowed: true }
+  try {
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
+    const bucket = Math.floor(Date.now() / 120000)
+    const key = `rl:${action}:${ip}:${bucket}`
+    const count = Number((await env.USERS_KV.get(key)) || '0')
+    if (count >= 12) return { allowed: false }
+    await env.USERS_KV.put(key, String(count + 1), { expirationTtl: 180 })
+    return { allowed: true }
+  } catch (_) {
+    return { allowed: true }
+  }
+}
+
+async function handleApi(request, env, url) {
+  const method = request.method.toUpperCase()
+  const isHttps = url.protocol === 'https:'
+
+  if (method === 'POST' || method === 'PUT' || method === 'DELETE') {
+    const origin = request.headers.get('Origin')
+    if (origin && origin !== url.origin) {
+      return json({ error: '非法跨站请求' }, 403)
+    }
+  }
+
+  if (url.pathname === '/api/live/scoreboard' && method === 'GET') {
+    return handleLiveScoreboard(env, url)
+  }
+  if (url.pathname === '/api/live/standings' && method === 'GET') {
+    return handleLiveStandings(env, url)
+  }
+  if (url.pathname === '/api/live/enrich' && method === 'GET') {
+    return handleLiveEnrich(env, url)
+  }
+  if (url.pathname === '/api/fallback/openfootball' && method === 'GET') {
+    return handleOpenFootballFallback(env, url)
+  }
+  if (url.pathname === '/api/sources/status' && method === 'GET') {
+    return handleSourcesStatus(env)
+  }
+
+  if (url.pathname === '/api/me' && method === 'GET') {
+    const auth = await getAuthedUser(request, env)
+    if (!auth) return json({ authenticated: false, user: null })
+    return json({
+      authenticated: true,
+      user: { username: auth.user.username, favorites: auth.user.favorites || [] },
+    })
+  }
+
+  if (url.pathname === '/api/register' && method === 'POST') {
+    const rl = await checkAuthRateLimit(request, env, 'register')
+    if (!rl.allowed) {
+      return json({ error: '操作过于频繁，请 2 分钟后再试' }, 429, { 'Retry-After': '120' })
+    }
+    const body = await readJsonBody(request)
+    if (!body) return json({ error: '请求格式错误' }, 400)
+    const uCheck = validateUsername(body.username)
+    if (!uCheck.ok) return json({ error: uCheck.error }, 400)
+    const pCheck = validatePassword(body.password)
+    if (!pCheck.ok) return json({ error: pCheck.error }, 400)
+
+    const userKvKey = `user:${uCheck.key}`
+    const existing = await env.USERS_KV.get(userKvKey)
+    if (existing) {
+      return json({ error: '该用户名已被注册，请换一个或直接登录' }, 409)
+    }
+
+    const saltHex = randomHex(16)
+    const hashHex = await derivePasswordHash(pCheck.password, saltHex)
+    const user = {
+      username: uCheck.username,
+      saltHex,
+      hashHex,
+      createdAt: new Date().toISOString(),
+      favorites: [],
+    }
+    await env.USERS_KV.put(userKvKey, JSON.stringify(user))
+    const cookie = await createSession(env, user, isHttps)
+    return json(
+      { user: { username: user.username, favorites: [] } },
+      201,
+      { 'Set-Cookie': cookie },
+    )
+  }
+
+  if (url.pathname === '/api/login' && method === 'POST') {
+    const rl = await checkAuthRateLimit(request, env, 'login')
+    if (!rl.allowed) {
+      return json({ error: '操作过于频繁，请 2 分钟后再试' }, 429, { 'Retry-After': '120' })
+    }
+    const body = await readJsonBody(request)
+    if (!body) return json({ error: '请求格式错误' }, 400)
+    const uCheck = validateUsername(body.username)
+    const pCheck = validatePassword(body.password)
+    if (!uCheck.ok || !pCheck.ok) {
+      return json({ error: '用户名或密码错误' }, 401)
+    }
+
+    const user = await env.USERS_KV.get(`user:${uCheck.key}`, 'json')
+    if (!user || !user.saltHex || !user.hashHex) {
+      return json({ error: '用户名或密码错误' }, 401)
+    }
+    const ok = await verifyPassword(pCheck.password, user.saltHex, user.hashHex)
+    if (!ok) return json({ error: '用户名或密码错误' }, 401)
+
+    const cookie = await createSession(env, user, isHttps)
+    return json(
+      { user: { username: user.username, favorites: user.favorites || [] } },
+      200,
+      { 'Set-Cookie': cookie },
+    )
+  }
+
+  if (url.pathname === '/api/logout' && method === 'POST') {
+    const cookies = parseCookies(request)
+    const token = cookies[SESSION_COOKIE]
+    if (token) {
+      const tokenHash = await sha256Hex(token)
+      await env.USERS_KV.delete(`session:${tokenHash}`)
+    }
+    return json({ ok: true }, 200, { 'Set-Cookie': makeSessionCookie('', isHttps, 0) })
+  }
+
+  if (url.pathname === '/api/favorites' && method === 'GET') {
+    const auth = await getAuthedUser(request, env)
+    if (!auth) return json({ error: '请先登录' }, 401)
+    return json({ favorites: auth.user.favorites || [] })
+  }
+
+  if (url.pathname === '/api/favorites' && method === 'PUT') {
+    const auth = await getAuthedUser(request, env)
+    if (!auth) return json({ error: '请先登录' }, 401)
+    const body = await readJsonBody(request)
+    if (!body || !Array.isArray(body.favorites)) {
+      return json({ error: '参数无效' }, 400)
+    }
+    const clean = sanitizeFavorites(body.favorites)
+    if (!clean) {
+      return json({ error: `球队格式无效或数量超过上限（最多 ${MAX_FAVORITES} 支）` }, 400)
+    }
+    auth.user.favorites = clean
+    await env.USERS_KV.put(`user:${auth.usernameLower}`, JSON.stringify(auth.user))
+    return json({ favorites: clean })
+  }
+
+  if (url.pathname === '/api/favorites/toggle' && method === 'POST') {
+    const auth = await getAuthedUser(request, env)
+    if (!auth) return json({ error: '请先登录' }, 401)
+    const body = await readJsonBody(request)
+    const teamKey = body?.teamKey
+    if (typeof teamKey !== 'string' || !TEAM_KEY_RE.test(teamKey)) {
+      return json({ error: '球队标识无效' }, 400)
+    }
+
+    const current = Array.isArray(auth.user.favorites) ? [...auth.user.favorites] : []
+    const idx = current.indexOf(teamKey)
+    let favorited = false
+    if (idx >= 0) {
+      current.splice(idx, 1)
+      favorited = false
+    } else {
+      if (current.length >= MAX_FAVORITES) {
+        return json({ error: `最多只能关注 ${MAX_FAVORITES} 支球队` }, 400)
+      }
+      current.push(teamKey)
+      favorited = true
+    }
+
+    auth.user.favorites = current
+    await env.USERS_KV.put(`user:${auth.usernameLower}`, JSON.stringify(auth.user))
+    return json({ favorited, favorites: current })
+  }
+
+  return json({ error: 'Not found' }, 404)
+}
+
+/* ---------- Cloudflare Cron 定时自动同步 ---------- */
+async function syncOpenFootballToR2(env) {
+  if (!env.DATA_R2) return { ok: false, reason: 'no_r2' }
+  const out = {
+    source: 'openfootball/football.json',
+    season: '2026-27',
+    syncedAt: new Date().toISOString(),
+    leagues: {},
+  }
+  let totalMatches = 0
+  let totalPlayed = 0
+  for (const { code, file } of OPENFOOTBALL_FILES) {
+    const raw = await fetchJsonWithTimeout(
+      `https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/${file}`,
+      {},
+      12000,
+    )
+    const matches = (raw.matches || []).map((m) => {
+      const ft = Array.isArray(m.score?.ft) && m.score.ft.length === 2
+        ? [Number(m.score.ft[0]), Number(m.score.ft[1])]
+        : null
+      return {
+        round: m.round || null,
+        date: m.date || null,
+        time: m.time || null,
+        team1: m.team1 || '',
+        team2: m.team2 || '',
+        ft,
+      }
+    })
+    const played = matches.filter((m) => m.ft !== null).length
+    out.leagues[code] = {
+      name: raw.name || code,
+      total: matches.length,
+      played,
+      matches,
+    }
+    totalMatches += matches.length
+    totalPlayed += played
+  }
+  await env.DATA_R2.put('openfootball-fallback.json', JSON.stringify(out), {
+    httpMetadata: { contentType: 'application/json; charset=utf-8' },
+  })
+  return { ok: true, leagues: Object.keys(out.leagues).length, totalMatches, totalPlayed }
+}
+
+async function syncUefaStandingsCron(env) {
+  const updated = []
+  for (const code of ['uefa.champions', 'uefa.europa']) {
+    const cfg = LEAGUE_CFG[code]
+    try {
+      const uefaData = await fetchJsonWithTimeout(
+        `${UEFA_STANDINGS}?competitionId=${cfg.uefa}&seasonYear=${SEASON + 1}`,
+        { headers: { 'User-Agent': 'Mozilla/5.0' } },
+        10000,
+      )
+      const items = uefaData?.[0]?.items || []
+      if (!items.length) continue
+      const standings = items.map((it) => ({
+        rank: Number(it.rank),
+        team: { en: it.team?.internationalName || '' },
+        played: Number(it.played || 0),
+        w: Number(it.won || 0),
+        d: Number(it.drawn || 0),
+        l: Number(it.lost || 0),
+        gf: Number(it.goalsFor || 0),
+        ga: Number(it.goalsAgainst || 0),
+        gd: it.goalDifference > 0 ? `+${it.goalDifference}` : String(it.goalDifference ?? 0),
+        pts: Number(it.points || 0),
+      })).sort((a, b) => a.rank - b.rank)
+      if (env.USERS_KV) {
+        const payload = { ok: true, source: 'uefa', cached: false, updatedAt: new Date().toISOString(), standings }
+        await env.USERS_KV.put(`live:st:${code}`, JSON.stringify(payload), { expirationTtl: 60 * 60 * 6 })
+        await recordEdgeSync(env, 'uefa', code, 'standings')
+      }
+      updated.push({ code, rows: standings.length })
+    } catch (_) { /* 单项失败不中断 */ }
+  }
+  return updated
+}
+
+async function runScheduledSync(env) {
+  const started = Date.now()
+  let openfootball = { ok: false }
+  let uefaStandings = []
+  try {
+    openfootball = await syncOpenFootballToR2(env)
+  } catch (err) {
+    openfootball = { ok: false, error: String(err?.message || err).slice(0, 120) }
+  }
+  try {
+    uefaStandings = await syncUefaStandingsCron(env)
+  } catch (_) { /* 忽略 */ }
+
+  const summary = {
+    at: new Date().toISOString(),
+    ok: Boolean(openfootball.ok || uefaStandings.length > 0),
+    durationMs: Date.now() - started,
+    openfootball,
+    uefaStandings,
+  }
+  if (env.USERS_KV) {
+    await env.USERS_KV.put('cron:meta:lastRun', JSON.stringify(summary), { expirationTtl: 60 * 60 * 24 * 30 })
+  }
+  return summary
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url)
+    if (url.pathname.startsWith('/api/')) {
+      return handleApi(request, env, url)
+    }
+    if (request.method === 'GET') {
+      if (R2_DATA_PATHS[url.pathname]) {
+        return serveDataFromR2(request, env, R2_DATA_PATHS[url.pathname], ctx)
+      }
+      const rosterMatch = url.pathname.match(/^\/data\/rosters\/([a-z0-9.]+)\.json$/)
+      if (rosterMatch && LEAGUE_CFG[rosterMatch[1]]) {
+        return serveDataFromR2(request, env, `rosters/${rosterMatch[1]}.json`, ctx)
+      }
+    }
+    return env.ASSETS.fetch(request)
+  },
+
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runScheduledSync(env))
+  },
+}
