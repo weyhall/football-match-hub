@@ -15,7 +15,7 @@
   <script>
     (function(){try{var t=localStorage.getItem('fmh_theme');if(t==='dark'||t==='light'){document.documentElement.dataset.theme=t;}else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){document.documentElement.dataset.theme='dark';}}catch(e){}})();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=cf92e896">
+  <link rel="stylesheet" href="css/style.css?v=abf5c07c">
 </head>
 <body>
   <header class="topbar">
@@ -214,6 +214,7 @@
   <!-- 球队详情抽屉 -->
   <div class="drawer-overlay" id="drawerOverlay" hidden></div>
   <aside class="drawer" id="teamDrawer" hidden aria-label="球队详情" role="dialog" aria-modal="true">
+    <div class="drawer-handle" id="drawerHandle" aria-hidden="true"></div>
     <div class="drawer-head">
       <div class="drawer-title">
         <img id="drawerLogo" class="drawer-logo" alt="">
@@ -366,6 +367,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/app.js?v=06a6c940"></script>
+  <script src="js/app.js?v=d7f9a740"></script>
 </body>
 </html>

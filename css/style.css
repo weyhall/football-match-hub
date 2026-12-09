@@ -1266,7 +1266,44 @@ html[data-theme="dark"] .player-pos[data-pos="F"] { color: #fca5a5; background: 
     bottom: calc(88px + env(safe-area-inset-bottom, 0px));
     width: 38px; height: 38px;
   }
-  .drawer { width: 100vw; padding-bottom: env(safe-area-inset-bottom, 0px); }
+  /* 球队详情：手机端改为底部弹层，支持下拉手势关闭 */
+  .drawer {
+    top: auto; left: 0; right: 0; bottom: 0;
+    width: 100vw; height: min(86dvh, 760px);
+    border-left: 0; border-top: 1px solid var(--line);
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -12px 40px rgba(9, 15, 29, .28);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    animation: sheet-up .26s cubic-bezier(.2, .8, .2, 1);
+    /* JS 下拉手势时通过 transform 跟手，禁用过渡避免跟手延迟 */
+    will-change: transform;
+  }
+  @keyframes sheet-up { from { transform: translateY(100%); } }
+  .drawer.dragging { animation: none; transition: none; }
+  .drawer.closing { transition: transform .2s ease-in; transform: translateY(100%); }
+
+  /* 顶部拖拽手柄：提示可下拉，同时扩大可触摸区 */
+  .drawer-handle {
+    display: flex; align-items: center; justify-content: center;
+    height: 22px; flex: none; touch-action: none; cursor: grab;
+  }
+  .drawer-handle::before {
+    content: ""; width: 38px; height: 4px; border-radius: 999px;
+    background: rgba(255, 255, 255, .42);
+  }
+  html[data-theme="light"] .drawer-handle::before { background: rgba(9, 15, 29, .24); }
+
+  /* 关闭按钮放大到 44px 触控目标（含热区） */
+  .drawer-head .close-btn {
+    width: 44px; height: 44px; font-size: 24px; border-radius: 12px;
+    background: rgba(255, 255, 255, .22);
+    position: relative;
+  }
+  .drawer-head .close-btn::after {
+    content: ""; position: absolute; inset: -6px; /* 扩大热区 */
+  }
+  .drawer-head-actions { gap: 8px; }
+
   .modal { width: calc(100vw - 24px); max-height: calc(100dvh - 36px); }
 
   /* 底部毛玻璃浮动 Dock 栏 */

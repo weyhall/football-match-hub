@@ -431,6 +431,7 @@
     posFilters: $('posFilters'),
     drawerContent: $('drawerContent'),
     drawerClose: $('drawerClose'),
+    drawerHandle: $('drawerHandle'),
     authOverlay: $('authOverlay'),
     authModal: $('authModal'),
     authModalTitle: $('authModalTitle'),
@@ -2094,6 +2095,66 @@
     state.drawer.open = false
     els.overlay.hidden = true
     els.drawer.hidden = true
+    // 清理拖拽残留，避免下次打开位置错乱
+    els.drawer.classList.remove('dragging', 'closing')
+    els.drawer.style.transform = ''
+  }
+
+  /* 手机端：底部弹层下拉手势关闭（跟手移动，过阈值/够快即关） */
+  function setupDrawerDrag() {
+    const isMobile = () => window.matchMedia('(max-width: 760px)').matches
+    let drag = null
+
+    const onStart = (e) => {
+      if (!state.drawer.open || !isMobile()) return
+      // 只响应单指，且从手柄/头部区域起手，避免干扰内容区滚动
+      if (e.touches && e.touches.length !== 1) return
+      const target = e.target
+      if (!target.closest('.drawer-handle') && !target.closest('.drawer-head')) return
+      const y = e.touches ? e.touches[0].clientY : e.clientY
+      drag = { startY: y, lastY: y, lastT: Date.now(), dy: 0, velocity: 0 }
+      els.drawer.classList.add('dragging')
+      els.drawer.classList.remove('closing')
+    }
+
+    const onMove = (e) => {
+      if (!drag) return
+      const y = e.touches ? e.touches[0].clientY : e.clientY
+      const now = Date.now()
+      drag.dy = Math.max(0, y - drag.startY) // 只允许下拉
+      const dt = now - drag.lastT
+      if (dt > 0) drag.velocity = (y - drag.lastY) / dt // px/ms
+      drag.lastY = y
+      drag.lastT = now
+      els.drawer.style.transform = `translateY(${drag.dy}px)`
+      // 跟手时同步降低遮罩透明度，视觉反馈更自然
+      const h = els.drawer.offsetHeight || 1
+      els.overlay.style.opacity = String(Math.max(0, 1 - drag.dy / h))
+    }
+
+    const onEnd = () => {
+      if (!drag) return
+      const h = els.drawer.offsetHeight || 1
+      const shouldClose = drag.dy > h * 0.32 || (drag.velocity > 0.5 && drag.dy > 50)
+      els.drawer.classList.remove('dragging')
+      els.overlay.style.opacity = ''
+      if (shouldClose) {
+        els.drawer.classList.add('closing')
+        els.drawer.style.transform = ''
+        closeTeam()
+      } else {
+        // 回弹
+        els.drawer.style.transform = ''
+      }
+      drag = null
+    }
+
+    // 手柄与头部用 touch 事件（跟手）；鼠标事件便于桌面调试但不影响桌面抽屉
+    const zone = els.drawer
+    zone.addEventListener('touchstart', onStart, { passive: true })
+    zone.addEventListener('touchmove', onMove, { passive: true })
+    zone.addEventListener('touchend', onEnd)
+    zone.addEventListener('touchcancel', onEnd)
   }
 
   /* ---------- 全局搜索 ---------- */
@@ -3235,6 +3296,7 @@
     renderAll()
     syncDockUI(state.league === 'fav' ? 'fav' : 'fixtures', true)
     bind()
+    setupDrawerDrag()
     updateBadge()
     scheduleLivePoll()
     tryLiveRefresh(false)
