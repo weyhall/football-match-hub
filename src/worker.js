@@ -1039,6 +1039,16 @@ async function checkAuthRateLimit(request, env, action) {
 }
 
 async function handleApi(request, env, url) {
+  try {
+    return await routeApi(request, env, url)
+  } catch (err) {
+    // 兜底：任何未捕获异常都返回结构化 JSON，避免把原始 500 暴露给前端
+    console.error('[api] unhandled error on', url.pathname, err?.stack || err)
+    return json({ error: '服务暂时不可用，请稍后重试' }, 500)
+  }
+}
+
+async function routeApi(request, env, url) {
   const method = request.method.toUpperCase()
   const isHttps = url.protocol === 'https:'
 
@@ -1334,19 +1344,29 @@ async function runScheduledSync(env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
-    if (url.pathname.startsWith('/api/')) {
-      return handleApi(request, env, url)
-    }
-    if (request.method === 'GET') {
-      if (R2_DATA_PATHS[url.pathname]) {
-        return serveDataFromR2(request, env, R2_DATA_PATHS[url.pathname], ctx)
+    try {
+      if (url.pathname.startsWith('/api/')) {
+        return await handleApi(request, env, url)
       }
-      const rosterMatch = url.pathname.match(/^\/data\/rosters\/([a-z0-9.]+)\.json$/)
-      if (rosterMatch && LEAGUE_CFG[rosterMatch[1]]) {
-        return serveDataFromR2(request, env, `rosters/${rosterMatch[1]}.json`, ctx)
+      if (request.method === 'GET') {
+        if (R2_DATA_PATHS[url.pathname]) {
+          return await serveDataFromR2(request, env, R2_DATA_PATHS[url.pathname], ctx)
+        }
+        const rosterMatch = url.pathname.match(/^\/data\/rosters\/([a-z0-9.]+)\.json$/)
+        if (rosterMatch && LEAGUE_CFG[rosterMatch[1]]) {
+          return await serveDataFromR2(request, env, `rosters/${rosterMatch[1]}.json`, ctx)
+        }
+      }
+      return await env.ASSETS.fetch(request)
+    } catch (err) {
+      // 静态资源始终可兜底：Worker 自身逻辑出错时也不能让整站白屏
+      console.error('[fetch] unhandled error on', url.pathname, err?.stack || err)
+      try {
+        return await env.ASSETS.fetch(request)
+      } catch (_) {
+        return new Response('服务暂时不可用', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
       }
     }
-    return env.ASSETS.fetch(request)
   },
 
   async scheduled(event, env, ctx) {
