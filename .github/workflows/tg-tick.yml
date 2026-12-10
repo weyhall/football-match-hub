@@ -1,0 +1,23 @@
+name: TG Push Tick
+
+# 外部驱动 /api/tg/tick（Cloudflare 免费版 cron 每天仅 5 次，不够分钟级推送）
+# 每 10 分钟检查一次：关注球队赛前 60 分钟提醒 + 完场战报
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch: {} # 支持手动触发调试
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping tick endpoint
+        run: |
+          set -e
+          SECRET='${{ secrets.TG_SECRET }}'
+          if [ -z "$SECRET" ]; then
+            echo "::error::GitHub Actions secret TG_SECRET 未设置"
+            exit 1
+          fi
+          curl -sS -o /dev/null -w "tick HTTP %{http_code}\n" \
+            "https://sport.1007.us.ci/api/tg/tick?s=${SECRET}"
