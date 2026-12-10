@@ -188,12 +188,18 @@ async function getAuthedUser(request, env) {
   const cookies = parseCookies(request)
   const token = cookies[SESSION_COOKIE]
   if (!token) return null
-  const tokenHash = await sha256Hex(token)
-  const session = await env.USERS_KV.get(`session:${tokenHash}`, 'json')
-  if (!session?.usernameLower) return null
-  const user = await env.USERS_KV.get(`user:${session.usernameLower}`, 'json')
-  if (!user) return null
-  return { tokenHash, usernameLower: session.usernameLower, user }
+  try {
+    const tokenHash = await sha256Hex(token)
+    const session = await env.USERS_KV.get(`session:${tokenHash}`, 'json')
+    if (!session?.usernameLower) return null
+    const user = await env.USERS_KV.get(`user:${session.usernameLower}`, 'json')
+    if (!user) return null
+    return { tokenHash, usernameLower: session.usernameLower, user }
+  } catch (err) {
+    // KV 抖动不应把已登录用户踢成匿名，更不该冒泡成 500
+    console.error('[auth] KV read failed, treating as anonymous:', err?.message)
+    return null
+  }
 }
 
 /* ---------- R2 静态数据托管（含 Cloudflare Edge Cache） ---------- */
@@ -1362,9 +1368,23 @@ export default {
       // 静态资源始终可兜底：Worker 自身逻辑出错时也不能让整站白屏
       console.error('[fetch] unhandled error on', url.pathname, err?.stack || err)
       try {
-        return await env.ASSETS.fetch(request)
-      } catch (_) {
-        return new Response('服务暂时不可用', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+        if (!env.ASSETS) throw new Error('ASSETS binding missing')
+        // Static Assets 只支持 GET/HEAD；重建一个干净的 Request，
+        // 避免原请求 body 已被消费（或携带不可重放的流）导致二次调用必然失败。
+        const safeReq = (request.method === 'GET' || request.method === 'HEAD')
+          ? request.clone()
+          : new Request(url, { method: request.method })
+        return await env.ASSETS.fetch(safeReq)
+      } catch (err2) {
+        console.error('[fetch] assets fallback failed on', url.pathname, err2?.stack || err2)
+        return new Response('服务暂时不可用', {
+          status: 503,
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            // 便于事后定位：正常请求不会带这个头，出现即说明 Assets 兜底失败
+            'X-FMH-Debug': 'assets-fetch-failed',
+          },
+        })
       }
     }
   },
