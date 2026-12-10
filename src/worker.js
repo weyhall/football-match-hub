@@ -1406,12 +1406,12 @@ function tgRandomToken() {
   return s
 }
 
-async function tgSend(token, chatId, text) {
+async function tgSend(token, chatId, text, extra = {}) {
   try {
     const res = await fetch(`${TG_API}/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' }),
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown', ...extra }),
     })
     if (!res.ok) console.error('[tg] send failed', res.status, (await res.text().catch(() => '')).slice(0, 160))
     return res.ok
@@ -1419,6 +1419,16 @@ async function tgSend(token, chatId, text) {
     console.error('[tg] send error:', err?.message)
     return false
   }
+}
+
+async function tgAnswer(token, cbId) {
+  try {
+    await fetch(`${TG_API}/bot${token}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callback_query_id: cbId }),
+    })
+  } catch { /* 忽略：answer 失败不影响主流程 */ }
 }
 
 function tgBeijingFmt(ms) {
@@ -1452,12 +1462,115 @@ async function tgFetchEvents(leagueCode, matchId) {
   } catch { return [] }
 }
 
+/* ---- 菜单键盘 ---- */
+function tgMenuKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '⚽ 我的关注', callback_data: 'menu:favs' },
+        { text: '📅 今日赛程', callback_data: 'menu:today' },
+      ],
+      [
+        { text: '🧪 测试推送', callback_data: 'menu:test' },
+        { text: '❌ 解绑', callback_data: 'menu:unbind' },
+      ],
+    ],
+  }
+}
+
+async function tgGetUserKey(env, chatId) {
+  try {
+    const c = JSON.parse((await env.USERS_KV.get(`tg:chat:${chatId}`)) || 'null')
+    return c?.userKey || null
+  } catch { return null }
+}
+
+async function tgLoadSnapshot(env) {
+  try { return JSON.parse((await env.DATA_R2.get('snapshot.json'))?.body || 'null') } catch { return null }
+}
+
+/* 关注球队清单文本 */
+async function tgFavsText(env, chatId) {
+  const userKey = await tgGetUserKey(env, chatId)
+  if (!userKey) return { text: '你还未绑定。\n请回到球赛一站通 → 点头像 → *Telegram 推送* 生成绑定链接。', menu: false }
+  let user = null
+  try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
+  if (!user) return { text: '账号不存在（可能已注销），请重新绑定。', menu: false }
+  const snap = await tgLoadSnapshot(env)
+  if (!snap?.leagues?.length) return { text: '赛程数据正在同步，请稍后再试。', menu: false }
+  const favs = []
+  for (const k of user.favorites || []) {
+    const seg = String(k).split(':')
+    const lg = snap.leagues.find((x) => x.code === seg[0])
+    const tm = lg?.teams.find((x) => String(x.id) === seg[1])
+    if (tm) favs.push(`${lg.name} · ${tm.name}`)
+  }
+  if (!favs.length) return { text: '你还没有关注任何球队。\n打开球赛一站通 → 管理关注球队 添加主队后，这里会展示。', menu: false }
+  return { text: `📌 *我的关注（${favs.length} 支）*\n${favs.map((s) => `• ${s}`).join('\n')}`, menu: true }
+}
+
+/* 今日关注赛程（北京时间） */
+async function tgTodayText(env, chatId) {
+  const userKey = await tgGetUserKey(env, chatId)
+  if (!userKey) return { text: '你还未绑定，无法查询赛程。', menu: false }
+  let user = null
+  try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
+  const snap = await tgLoadSnapshot(env)
+  if (!snap?.leagues?.length) return { text: '赛程数据正在同步，请稍后再试。', menu: false }
+  const favIds = new Set()
+  for (const k of user?.favorites || []) favIds.add(String(k.split(':')[1]))
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
+  const rows = []
+  for (const lg of snap.leagues) {
+    for (const f of lg.fixtures || []) {
+      if (!favIds.has(String(f.home.id)) && !favIds.has(String(f.away.id))) continue
+      const d = new Date(f.ko).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
+      if (d !== today) continue
+      const t = new Date(f.ko).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
+      const mark = f.status === 'in' ? '🔴 ' : f.status === 'pre' ? '⚪ ' : '✅ '
+      rows.push(`${mark}${t} ${f.home.name} vs ${f.away.name}`)
+    }
+  }
+  if (!rows.length) return { text: `📅 *今日（${today}）暂无关注球队的比赛*\n下一场提醒会在开赛前 60 分钟自动推送。`, menu: true }
+  return { text: `📅 *关注球队 · 今日赛程（${today}）*\n${rows.join('\n')}`, menu: true }
+}
+
+/* 菜单按钮回调处理 */
+async function tgHandleCallback(env, cb) {
+  const chatId = cb?.message?.chat?.id
+  if (!chatId) return false
+  await tgAnswer(env.TG_BOT_TOKEN, cb.id)
+  const data = String(cb?.data || '')
+  if (data === 'menu:favs') {
+    const r = await tgFavsText(env, chatId)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
+  }
+  if (data === 'menu:today') {
+    const r = await tgTodayText(env, chatId)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
+  }
+  if (data === 'menu:test') {
+    return tgSend(env.TG_BOT_TOKEN, chatId, '🧪 *测试推送*\n\n这是一条测试消息——收到它说明推送链路正常工作！\n\n• 赛前 60 分钟提醒：关注球队开赛时推送\n• 赛后战报：完场后推送比分与关键片段', { reply_markup: tgMenuKeyboard() })
+  }
+  if (data === 'menu:unbind') {
+    await env.USERS_KV.delete(`tg:chat:${chatId}`)
+    return tgSend(env.TG_BOT_TOKEN, chatId, '✅ 已解绑，不再推送。\n如需重新绑定，回到球赛一站通重新生成链接。')
+  }
+  return false
+}
+
 async function tgHandleWebhook(request, env, url) {
   if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot not configured' }, 404)
   const secret = url.searchParams.get('s') || request.headers.get('X-TG-Secret') || ''
   if (secret !== env.TG_SECRET) return json({ ok: false }, 404)
   let update
   try { update = await request.clone().json() } catch { return json({ ok: false }, 400) }
+
+  // 菜单按钮点击（callback_query）
+  if (update?.callback_query) {
+    return json({ ok: true, replied: await tgHandleCallback(env, update.callback_query) })
+  }
+
   const msg = update?.message
   if (!msg?.text) return json({ ok: true, ignored: true })
   const chatId = msg.chat?.id
@@ -1473,16 +1586,17 @@ async function tgHandleWebhook(request, env, url) {
     }
     await env.USERS_KV.put(`tg:chat:${chatId}`, JSON.stringify({ userKey: bind.userKey, boundAt: Date.now() }))
     await env.USERS_KV.delete(`tg:bind:${parts[1]}`)
-    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 绑定成功！\n你的关注球队将收到：\n• 赛前 60 分钟观赛提醒\n• 完场后的比分与关键片段战报') })
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 绑定成功！\n你的关注球队将收到：\n• 赛前 60 分钟观赛提醒\n• 完场后的比分与关键片段战报', { reply_markup: tgMenuKeyboard() }) })
   }
   if (cmd === '/unbind') {
     await env.USERS_KV.delete(`tg:chat:${chatId}`)
     return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 已解绑，不再推送。') })
   }
-  if (cmd === '/help' || cmd === '/start') {
-    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '⚽ 球赛一站通 · Telegram 推送\n\n• 赛前 60 分钟：关注球队开赛提醒（含直播台）\n• 赛后战报：比分 + 进球/红牌时间线\n• 回复 /unbind 解绑') })
+  if (cmd === '/help' || cmd === '/start' || cmd === '/menu') {
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒（含直播台）\n• 赛后战报：比分 + 进球/红牌时间线\n• 使用下方菜单管理你的推送', { reply_markup: tgMenuKeyboard() }) })
   }
-  return json({ ok: true, ignored: true })
+  // 未知指令 → 回菜单，避免无反馈
+  return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '收到～ 下方是功能菜单 👇', { reply_markup: tgMenuKeyboard() }) })
 }
 
 async function tgRunTick(env) {
