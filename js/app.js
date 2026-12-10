@@ -456,6 +456,15 @@
     favPickerSelected: $('favPickerSelected'),
     favPickerCancel: $('favPickerCancel'),
     favPickerSave: $('favPickerSave'),
+    tgOverlay: $('tgOverlay'),
+    tgModal: $('tgModal'),
+    tgClose: $('tgClose'),
+    tgStatus: $('tgStatus'),
+    tgBoundBox: $('tgBoundBox'),
+    tgBindBox: $('tgBindBox'),
+    tgLink: $('tgLink'),
+    tgGenLink: $('tgGenLink'),
+    tgUnbindBtn: $('tgUnbindBtn'),
     mobileDock: $('mobileDock'),
     dockTrack: $('dockTrack'),
     dockPill: $('dockPill'),
@@ -1006,6 +1015,74 @@
   function closeFavPicker() {
     els.favPickerOverlay.hidden = true
     els.favPickerModal.hidden = true
+  }
+
+  /* ---------- Telegram 推送弹窗 ---------- */
+  async function openTgModal() {
+    if (!state.auth.user) {
+      openAuthModal('login', '登录后即可绑定 Telegram 观赛提醒')
+      return
+    }
+    els.tgOverlay.hidden = false
+    els.tgModal.hidden = false
+    els.tgStatus.textContent = '检测绑定状态…'
+    els.tgBoundBox.hidden = true
+    els.tgBindBox.hidden = false
+    els.tgLink.textContent = '点击下方按钮生成'
+    try {
+      const res = await fetch('/api/tg/status', { credentials: 'same-origin' })
+      const data = await res.json()
+      if (data.botUsername) {
+        state.tgBotUsername = data.botUsername
+      }
+      if (data.bound) {
+        els.tgStatus.textContent = ''
+        els.tgBindBox.hidden = true
+        els.tgBoundBox.hidden = false
+      } else {
+        els.tgStatus.textContent = '尚未绑定'
+      }
+    } catch (err) {
+      els.tgStatus.textContent = '状态获取失败，可先生成绑定链接重试'
+    }
+  }
+
+  function closeTgModal() {
+    els.tgOverlay.hidden = true
+    els.tgModal.hidden = true
+  }
+
+  async function genTgBindLink() {
+    els.tgGenLink.disabled = true
+    els.tgGenLink.textContent = '生成中…'
+    try {
+      const res = await fetch('/api/tg/bind-link', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+      const data = await res.json()
+      if (!res.ok || !data.token) throw new Error(data.error || '生成失败')
+      const username = state.tgBotUsername || data.botUsername || ''
+      const link = username
+        ? `https://t.me/${username}?start=${data.token}`
+        : `https://t.me/${data.token}` // 兜底：无用户名时直接以 start 参数打开
+      els.tgLink.textContent = link
+      els.tgLink.dataset.link = link
+      try {
+        await navigator.clipboard.writeText(link)
+        els.tgGenLink.textContent = '已生成并复制 ✓'
+        showToast('绑定链接已复制，去 Telegram 打开即可')
+      } catch {
+        els.tgGenLink.textContent = '已生成（请手动复制上方链接）'
+      }
+      setTimeout(() => { els.tgGenLink.disabled = false; els.tgGenLink.textContent = '重新生成' }, 4000)
+    } catch (err) {
+      els.tgGenLink.disabled = false
+      els.tgGenLink.textContent = '生成失败，重试'
+      showToast(err.message || '生成绑定链接失败')
+    }
   }
 
   function renderFavPicker() {
@@ -3654,6 +3731,7 @@
       const act = item.dataset.userAction
       if (act === 'view-favs') selectLeague('fav')
       else if (act === 'manage-favs') openFavPicker()
+      else if (act === 'tg-push') openTgModal()
       else if (act === 'logout') handleLogout()
     })
     els.authClose.addEventListener('click', closeAuthModal)
@@ -3708,6 +3786,25 @@
       renderFavPicker()
     })
     els.favPickerSave.addEventListener('click', saveFavPicker)
+
+    // Telegram 推送弹窗交互
+    els.tgClose.addEventListener('click', closeTgModal)
+    els.tgOverlay.addEventListener('click', closeTgModal)
+    els.tgGenLink.addEventListener('click', genTgBindLink)
+    els.tgUnbindBtn.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/tg/unbind', { method: 'POST', credentials: 'same-origin' })
+        const data = await res.json()
+        if (res.ok) {
+          showToast('已解绑')
+          closeTgModal()
+        } else {
+          showToast(data.error || '解绑失败')
+        }
+      } catch {
+        showToast('解绑请求失败')
+      }
+    })
 
     // 全局搜索
     bindMobileDock()

@@ -2788,6 +2788,54 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
   border-color: var(--brand);
   background: var(--card);
 }
+/* ---- Telegram 推送绑定弹窗 ---- */
+.tg-modal { max-width: 440px; }
+.tg-status {
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+  margin: 0 0 var(--sp-3);
+}
+.tg-steps { font-size: var(--fs-14); font-weight: var(--fw-semibold); margin: 0 0 var(--sp-2); }
+.tg-steps-list {
+  margin: 0 0 var(--sp-4);
+  padding-left: var(--sp-5);
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  line-height: 1.9;
+}
+.tg-steps-list code {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  padding: 0 5px;
+  font-size: var(--fs-12);
+}
+.tg-link-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px dashed var(--brand-line);
+  border-radius: var(--r-2);
+  background: var(--brand-soft);
+}
+.tg-link-box code {
+  font-size: var(--fs-12);
+  color: var(--brand-text);
+  word-break: break-all;
+  line-height: 1.6;
+}
+.tg-note { font-size: var(--fs-12); color: var(--ink-4); margin: var(--sp-3) 0 0; }
+.tg-bound-text { font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--win); margin: 0 0 var(--sp-3); }
+.tg-feature-list {
+  margin: 0 0 var(--sp-4);
+  padding-left: var(--sp-5);
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  line-height: 2;
+}
+.tg-unbind-btn { width: 100%; }
+
 .picker-body { padding: var(--sp-3) var(--sp-5); overflow-y: auto; flex: 1; min-height: 220px; max-height: 420px; }
 .fav-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: var(--sp-2); }
 .picker-card {

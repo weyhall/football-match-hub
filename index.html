@@ -129,6 +129,9 @@
               <button type="button" class="user-menu-item" role="menuitem" data-user-action="manage-favs">
                 <span>⚙ 管理关注球队</span>
               </button>
+              <button type="button" class="user-menu-item" role="menuitem" data-user-action="tg-push">
+                <span>📣 Telegram 观赛提醒</span>
+              </button>
               <div class="user-menu-sep"></div>
               <button type="button" class="user-menu-item danger" role="menuitem" data-user-action="logout">
                 <span>退出登录</span>
@@ -427,6 +430,39 @@
       <div class="picker-actions">
         <button type="button" class="btn-ghost" id="favPickerCancel">取消</button>
         <button type="button" class="btn-primary" id="favPickerSave">保存关注</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Telegram 推送绑定弹窗 -->
+  <div class="modal-overlay" id="tgOverlay" hidden></div>
+  <section class="modal tg-modal" id="tgModal" hidden role="dialog" aria-modal="true" aria-labelledby="tgModalTitle">
+    <div class="modal-head">
+      <h2 id="tgModalTitle">Telegram 观赛提醒</h2>
+      <button type="button" class="modal-close" id="tgClose" title="关闭" aria-label="关闭弹窗">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="tg-status" id="tgStatus">检测绑定状态…</p>
+      <div id="tgBoundBox" hidden>
+        <p class="tg-bound-text">✅ 已绑定，推送已开启。</p>
+        <ul class="tg-feature-list">
+          <li>⚽ 关注球队开赛前 <strong>60 分钟</strong> 观赛提醒（含直播台信息）</li>
+          <li>🏁 完场后 <strong>30 分钟内</strong> 推比赛报：比分 + 进球/红牌时间线</li>
+        </ul>
+        <button type="button" class="btn-ghost tg-unbind-btn" id="tgUnbindBtn">解绑（回复 TG 机器人 /unbind）</button>
+      </div>
+      <div id="tgBindBox">
+        <p class="tg-steps">三步完成绑定：</p>
+        <ol class="tg-steps-list">
+          <li>在 Telegram 搜索下方机器人账号并打开</li>
+          <li>点击「生成绑定链接」，会跳转机器人并自动带上绑定码</li>
+          <li>机器人回复「✅ 绑定成功」即完成</li>
+        </ol>
+        <div class="tg-link-box">
+          <code id="tgLink">生成绑定链接…</code>
+          <button type="button" class="btn-primary" id="tgGenLink">生成绑定链接</button>
+        </div>
+        <p class="tg-note">绑定码 15 分钟内有效，仅用于将你的 TG 账号与站内关注球队关联。</p>
       </div>
     </div>
   </section>

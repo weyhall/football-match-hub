@@ -1200,6 +1200,50 @@ async function routeApi(request, env, url) {
     return json({ ok: true, summary })
   }
 
+  /* ---- Telegram 推送 ---- */
+  if (url.pathname === '/api/tg/webhook' && method === 'POST') {
+    return tgHandleWebhook(request, env, url)
+  }
+  if (url.pathname === '/api/tg/tick' && method === 'GET') {
+    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    return json({ ok: true, ...(await tgRunTick(env)) })
+  }
+  if (url.pathname === '/api/tg/bind-link' && method === 'POST') {
+    const auth = await getAuthedUser(request, env)
+    if (!auth) return json({ error: '请先登录' }, 401)
+    const token = tgRandomToken()
+    await env.USERS_KV.put(`tg:bind:${token}`, JSON.stringify({ userKey: auth.usernameLower }), { expirationTtl: 900 })
+    return json({ token })
+  }
+  if (url.pathname === '/api/tg/status' && method === 'GET') {
+    const auth = await getAuthedUser(request, env)
+    if (!auth) return json({ error: '请先登录' }, 401)
+    let bound = null
+    try {
+      for await (const { name, value } of env.USERS_KV.list({ prefix: 'tg:chat:' })) {
+        const c = JSON.parse(value)
+        if (c?.userKey === auth.usernameLower) { bound = Number(name.slice('tg:chat:'.length)); break }
+      }
+    } catch { /* ignore */ }
+    return json({ bound: Boolean(bound), chatId: bound || null, botUsername: String(env.TG_BOT_USERNAME || '').replace(/^@/, '') })
+  }
+  if (url.pathname === '/api/tg/unbind' && method === 'POST') {
+    const auth = await getAuthedUser(request, env)
+    if (!auth) return json({ error: '请先登录' }, 401)
+    let removed = 0
+    try {
+      for await (const { name, value } of env.USERS_KV.list({ prefix: 'tg:chat:' })) {
+        try {
+          if (JSON.parse(value)?.userKey === auth.usernameLower) {
+            await env.USERS_KV.delete(name)
+            removed++
+          }
+        } catch { /* 脏数据跳过 */ }
+      }
+    } catch { /* ignore */ }
+    return json({ ok: true, removed })
+  }
+
   if (url.pathname === '/api/favorites/toggle' && method === 'POST') {
     const auth = await getAuthedUser(request, env)
     if (!auth) return json({ error: '请先登录' }, 401)
@@ -1345,6 +1389,197 @@ async function runScheduledSync(env) {
     console.error('[cron] USERS_KV binding missing!')
   }
   return summary
+}
+
+/* ---------- Telegram 推送：赛前提醒 / 赛后战报 ---------- */
+const TG_API = 'https://api.telegram.org'
+const TG_PRE_LEAD_MS = 60 * 60 * 1000   // 开赛前 60 分钟提醒
+const TG_POST_WINDOW_MS = 3 * 60 * 60 * 1000 // 完场 3 小时内补推（tick 粒度兜底）
+const TG_TICK_COOLDOWN_MS = 5 * 60 * 1000
+
+function tgRandomToken() {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
+  const buf = new Uint8Array(8)
+  crypto.getRandomValues(buf)
+  let s = ''
+  for (let i = 0; i < 8; i++) s += chars[buf[i] % chars.length]
+  return s
+}
+
+async function tgSend(token, chatId, text) {
+  try {
+    const res = await fetch(`${TG_API}/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown' }),
+    })
+    if (!res.ok) console.error('[tg] send failed', res.status, (await res.text().catch(() => '')).slice(0, 160))
+    return res.ok
+  } catch (err) {
+    console.error('[tg] send error:', err?.message)
+    return false
+  }
+}
+
+function tgBeijingFmt(ms) {
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).format(new Date(ms)).replace(/\//g, '-')
+  } catch { return '' }
+}
+
+/* ESPN summary → 事件时间线（服务端最小复刻前端 parseEspnSummary） */
+async function tgFetchEvents(leagueCode, matchId) {
+  try {
+    const res = await fetchJsonWithTimeout(`${ESPN_SITE}/${leagueCode}/summary?event=${matchId}`, {}, 8000)
+    const raw = await res.json()
+    const out = []
+    for (const k of raw?.keyEvents || []) {
+      const combined = `${k.type?.type || ''} ${k.type?.text || ''}`
+      if (!k.scoringPlay && !/card/i.test(combined)) continue
+      const clk = k.clock?.displayValue || ''
+      const player = k.athlete?.displayName || k.athlete?.shortName || ''
+      if (/own.?goal/i.test(combined)) out.push({ clk, player, tag: '乌龙' })
+      else if (/penal/i.test(combined) && k.scoringPlay) out.push({ clk, player, tag: '点球' })
+      else if (k.scoringPlay) out.push({ clk, player, tag: '' })
+      else if (/yellow.*red|second.*yellow/i.test(combined)) out.push({ clk, player, tag: '两黄变红' })
+      else if (/red/i.test(combined)) out.push({ clk, player, tag: '红牌' })
+      else if (/yellow/i.test(combined)) out.push({ clk, player, tag: '黄牌' })
+    }
+    return out
+  } catch { return [] }
+}
+
+async function tgHandleWebhook(request, env, url) {
+  if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot not configured' }, 404)
+  const secret = url.searchParams.get('s') || request.headers.get('X-TG-Secret') || ''
+  if (secret !== env.TG_SECRET) return json({ ok: false }, 404)
+  let update
+  try { update = await request.clone().json() } catch { return json({ ok: false }, 400) }
+  const msg = update?.message
+  if (!msg?.text) return json({ ok: true, ignored: true })
+  const chatId = msg.chat?.id
+  const text = String(msg.text).trim()
+  const parts = text.split(/\s+/)
+  const cmd = (parts[0] || '').toLowerCase()
+
+  if (cmd === '/start' && parts[1]) {
+    let bind = null
+    try { bind = JSON.parse((await env.USERS_KV.get(`tg:bind:${parts[1]}`)) || 'null') } catch { /* 脏数据忽略 */ }
+    if (!bind?.userKey) {
+      return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '❌ 绑定码无效或已过期。\n请回到球赛一站通 → 点头像 → *Telegram 推送* 重新获取。') })
+    }
+    await env.USERS_KV.put(`tg:chat:${chatId}`, JSON.stringify({ userKey: bind.userKey, boundAt: Date.now() }))
+    await env.USERS_KV.delete(`tg:bind:${parts[1]}`)
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 绑定成功！\n你的关注球队将收到：\n• 赛前 60 分钟观赛提醒\n• 完场后的比分与关键片段战报') })
+  }
+  if (cmd === '/unbind') {
+    await env.USERS_KV.delete(`tg:chat:${chatId}`)
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 已解绑，不再推送。') })
+  }
+  if (cmd === '/help' || cmd === '/start') {
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '⚽ 球赛一站通 · Telegram 推送\n\n• 赛前 60 分钟：关注球队开赛提醒（含直播台）\n• 赛后战报：比分 + 进球/红牌时间线\n• 回复 /unbind 解绑') })
+  }
+  return json({ ok: true, ignored: true })
+}
+
+async function tgRunTick(env) {
+  if (!env.TG_BOT_TOKEN || !env.TG_SECRET) return { skipped: 'not configured' }
+  const lastRaw = await env.USERS_KV.get('tg:tick:last')
+  if (lastRaw && Date.now() - Number(lastRaw) < TG_TICK_COOLDOWN_MS) return { skipped: 'cooldown' }
+  await env.USERS_KV.put('tg:tick:last', String(Date.now()), { expirationTtl: 3600 })
+
+  // 1) 已绑定的 chat
+  const chats = []
+  try {
+    for await (const { name, value } of env.USERS_KV.list({ prefix: 'tg:chat:' })) {
+      try {
+        const c = JSON.parse(value)
+        if (c?.userKey) chats.push({ chatId: Number(name.slice('tg:chat:'.length)), userKey: c.userKey })
+      } catch { /* 脏数据跳过 */ }
+    }
+  } catch (err) { console.error('[tg] list failed:', err?.message) }
+  if (!chats.length) return { pushed: 0, chats: 0 }
+
+  // 2) 快照 + 球员中文名表
+  let snap = null
+  try { snap = JSON.parse((await env.DATA_R2.get('snapshot.json'))?.body || 'null') } catch { /* ignore */ }
+  if (!snap?.leagues?.length) return { skipped: 'no snapshot' }
+  const zhMap = new Map()
+  try {
+    const zh = JSON.parse((await env.DATA_R2.get('player-zh.json'))?.body || 'null')
+    for (const [en, zhName] of Object.entries(zh || {})) zhMap.set(String(en).toLowerCase(), zhName)
+  } catch { /* 中文名缺失则用英文 */ }
+
+  const now = Date.now()
+  const pushedSet = new Set()
+  let pushedCount = 0
+
+  const pushPre = async (chatId, lg, f, favTeam) => {
+    const key = `tg:pushed:${f.id}:pre`
+    if (await env.USERS_KV.get(key)) return false
+    await env.USERS_KV.put(key, '1', { expirationTtl: 3 * 3600 })
+    const mins = Math.max(1, Math.round((new Date(f.ko).getTime() - now) / 60000))
+    const tv = (f.tv || []).slice(0, 3).join(' / ') || '暂无'
+    const text = [
+      `⚽ *${lg.name}* · 赛前提醒`,
+      `**${favTeam.name}** vs ${sideName(f, favTeam)}`,
+      `🕐 ${tgBeijingFmt(new Date(f.ko).getTime())} 开赛（约 ${mins} 分钟后）`,
+      `📺 直播：${tv}`,
+      `👉 [打开球赛一站通](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
+    ].join('\n')
+    return tgSend(env.TG_BOT_TOKEN, chatId, text) ? (pushedCount++, true) : false
+  }
+
+  const sideName = (f, fav) => String(f.home.id) === String(fav.id) ? f.away.name : f.home.name
+
+  const pushPost = async (chatId, lg, f, favTeam) => {
+    const key = `tg:pushed:${f.id}:post`
+    if (await env.USERS_KV.get(key)) return false
+    await env.USERS_KV.put(key, '1', { expirationTtl: 24 * 3600 })
+    const events = await tgFetchEvents(f.league, f.id)
+    const zh = (p) => zhMap.get(String(p || '').toLowerCase()) || p || '未知球员'
+    const evLines = events.slice(0, 12).map((e) => {
+      const who = zh(e.player)
+      return `  ${e.clock || '—'}' ${e.tag ? `*${e.tag}* ` : '⚽ '}${who}`
+    })
+    const evText = evLines.length ? `\n${evLines.join('\n')}` : ''
+    const text = [
+      `🏁 *${lg.name}* · 赛后战报`,
+      `**${f.home.name} ${f.home.score ?? '-'} : ${f.away.score ?? '-'} ${f.away.name}**`,
+      evText,
+      `👉 [查看详情与数据](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
+    ].join('\n')
+    return tgSend(env.TG_BOT_TOKEN, chatId, text) ? (pushedCount++, true) : false
+  }
+
+  for (const { chatId, userKey } of chats) {
+    let user = null
+    try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
+    const fav = new Map()
+    for (const k of user?.favorites || []) {
+      const seg = String(k).split(':')
+      const lg = snap.leagues.find((x) => x.code === seg[0])
+      const tm = lg?.teams.find((x) => String(x.id) === seg[1])
+      if (tm) fav.set(String(tm.id), { leagueCode: seg[0], name: tm.name, id: tm.id })
+    }
+    if (!fav.size) continue
+    for (const lg of snap.leagues) {
+      for (const f of lg.fixtures || []) {
+        const side = fav.get(String(f.home.id)) || fav.get(String(f.away.id))
+        if (!side) continue
+        if (f.status === 'pre') {
+          const ko = new Date(f.ko).getTime()
+          if (ko - now > 0 && ko - now <= TG_PRE_LEAD_MS) await pushPre(chatId, lg, f, side)
+        } else if (f.status === 'post') {
+          if (now - new Date(f.ko).getTime() <= TG_POST_WINDOW_MS) await pushPost(chatId, lg, f, side)
+        }
+      }
+    }
+  }
+  return { pushed: pushedCount, chats: chats.length }
 }
 
 export default {
