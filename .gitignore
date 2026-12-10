@@ -10,3 +10,6 @@ Thumbs.db
 # 本地环境变量（若日后加入）
 .env
 .env.*
+
+# 密钥本地文件（值只进 wrangler secret，不入库）
+TG_SECRET.txt
