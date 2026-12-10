@@ -465,6 +465,11 @@
     srcLiveCount: $('srcLiveCount'),
     selLiveBadge: $('selLiveBadge'),
     runMeta: $('runMeta'),
+    heroEyebrow: $('heroEyebrow'),
+    heroTitle: $('heroTitle'),
+    heroLive: $('heroLive'),
+    heroToday: $('heroToday'),
+    heroLeagues: $('heroLeagues'),
     kpiLive: $('kpiLive'),
     kpiLeagues: $('kpiLeagues'),
     kpiMatches: $('kpiMatches'),
@@ -1387,6 +1392,28 @@
     }
   }
 
+  /* ---------- Hero 横幅（kantai 演进：玻璃数据胶囊） ---------- */
+  function renderHero() {
+    const meta = LEAGUE_META[state.league] || LEAGUE_META.all
+    if (els.heroEyebrow) els.heroEyebrow.textContent = `${meta.name} · 实时比分`
+    const all = getActiveFixtures()
+    let live = 0
+    let today = 0
+    const todayStr = todayInTz(state.tz)
+    for (const f of all) {
+      if (f.status === 'in') live++
+      if (dateInTz(f.ko, state.tz) === todayStr) today++
+    }
+    if (els.heroLive) els.heroLive.textContent = String(live)
+    if (els.heroToday) els.heroToday.textContent = String(today)
+    if (els.heroLeagues) {
+      const n = (state.league === 'all' || state.league === 'fav')
+        ? state.snapshot.leagues.length
+        : 1
+      els.heroLeagues.textContent = String(n)
+    }
+  }
+
   function renderMatchdayStrip() {
     const days = idx.matchdays.get(state.league) || []
     const countMap = new Map(days.map((d) => [d.date, d.count]))
@@ -1819,7 +1846,7 @@
     </div>`
   }
 
-  function renderMatchCard(f) {
+  function renderMatchCard(f, rowIdx = 0) {
     const meta = LEAGUE_META[f.league] || LEAGUE_META.all
     const isLive = f.status === 'in'
     const isDone = f.status === 'post'
@@ -1867,7 +1894,7 @@
       ? (expanded ? '收起赛况 ▲' : '赛况与事件 ▾')
       : (expanded ? '收起战绩 ▲' : '对比与交锋 ▾')
 
-    return `<article class="match" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--match-accent:${meta.color}">
+    return `<article class="match row-in" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--i:${rowIdx}, --match-accent:${meta.color}">
       <div class="match-main">
         <div class="match-status-col">${statusCol}</div>
         <div class="team home ${f.home.win ? 'win' : ''}">
@@ -1906,6 +1933,7 @@
       els.fixturesSummary.textContent = '登录后查看专属赛程'
       if (els.runMeta) els.runMeta.textContent = '0 场'
       if (els.kpiMatches) els.kpiMatches.textContent = '00'
+      renderHero()
       els.fixtures.innerHTML = `
         <div class="empty">
           <div class="empty-icon">⭐</div>
@@ -1924,6 +1952,7 @@
       els.fixturesSummary.textContent = '尚未关注任何球队'
       if (els.runMeta) els.runMeta.textContent = '0 场'
       if (els.kpiMatches) els.kpiMatches.textContent = '00'
+      renderHero()
       els.fixtures.innerHTML = `
         <div class="empty">
           <div class="empty-icon">⚽</div>
@@ -1959,6 +1988,7 @@
     }
     if (els.runMeta) els.runMeta.textContent = `${list.length} 场`
     if (els.kpiMatches) els.kpiMatches.textContent = String(list.length).padStart(2, '0')
+    renderHero()
 
     if (!list.length) {
       const days = idx.matchdays.get(state.league) || []
@@ -2000,7 +2030,8 @@
           </div>
           <span class="date-divider-count">${matches.length} 场</span>
         </div>`)
-      for (const f of matches) html.push(renderMatchCard(f))
+      let rowBase = groupIdx * 100
+      matches.forEach((f, i) => html.push(renderMatchCard(f, rowBase + i)))
     }
     els.fixtures.innerHTML = html.join('')
   }

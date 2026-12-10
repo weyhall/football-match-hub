@@ -171,8 +171,35 @@
       </div>
     </aside>
 
-    <!-- 中栏：比赛日选择器 + 赛程分组 + 积分榜 -->
+    <!-- 中栏：Hero 横幅 + 比赛日选择器 + 赛程分组 + 积分榜 -->
     <section class="main-col">
+      <div class="hero-wrap" id="heroWrap">
+        <div class="hero-card fm-lift" id="heroCard">
+          <div class="hero-inner">
+            <div class="hero-title">
+              <span class="hero-eyebrow" id="heroEyebrow">五大联赛 · 实时比分</span>
+              <h1 id="heroTitle">球赛一站通</h1>
+            </div>
+            <div class="hero-stats" id="heroStats">
+              <div class="hero-stat">
+                <span class="hero-stat-label">LIVE</span>
+                <span class="hero-stat-num hero-stat-num--live"><span class="hero-pulse-dot"></span><span id="heroLive">0</span></span>
+              </div>
+              <div class="hero-stats-divider"></div>
+              <div class="hero-stat">
+                <span class="hero-stat-label">今日</span>
+                <span class="hero-stat-num"><span id="heroToday">0</span></span>
+              </div>
+              <div class="hero-stats-divider"></div>
+              <div class="hero-stat">
+                <span class="hero-stat-label">联赛</span>
+                <span class="hero-stat-num"><span id="heroLeagues">0</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="panel sel-panel" id="dateControls">
         <div class="panel-head">
           <div class="head-left">
