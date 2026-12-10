@@ -1,5 +1,5 @@
 /* 球赛一站通 PWA Service Worker */
-const CACHE_NAME = 'fmh-shell-v1'
+const CACHE_NAME = 'fmh-shell-v2'
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',

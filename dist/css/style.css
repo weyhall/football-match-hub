@@ -123,6 +123,7 @@
   --control-h: 34px;
   --hit: 44px;
   --topbar-h: 56px;
+  --topbar-real-h: var(--topbar-h); /* 由 JS 的 ResizeObserver 写入真实高度 */
 
   /* ---- 阴影 3 级（极轻，只用来抬层，不用来分层） ---- */
   --sh-1: 0 1px 3px rgba(15, 23, 42, 0.05);
@@ -800,7 +801,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
   min-width: 0;
 }
 @media (min-width: 1200px) {
-  .left-col, .side-col { position: sticky; top: calc(var(--topbar-h) + var(--sp-4)); }
+  .left-col, .side-col { position: sticky; top: calc(var(--topbar-real-h) + var(--sp-4)); }
 }
 @media (max-width: 1199px) {
   .layout { grid-template-columns: minmax(0, 1fr) 296px; }
@@ -995,7 +996,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
    ================================================================== */
 .sel-panel {
   position: sticky;
-  top: var(--topbar-h);
+  top: var(--topbar-real-h);
   z-index: 25;
   box-shadow: var(--sh-2);
 }
@@ -2870,6 +2871,32 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
 /* ==================================================================
    15. 响应式
    ================================================================== */
+/* 中宽（平板 / 小笔记本，≤1240）：顶栏元素横向放不下，改为两行 ——
+   第一行品牌 + 控件，第二行频道横滑。
+   修复前 768–1100px 时顶栏总宽约 1200px，会把整个文档撑出横向滚动条。 */
+@media (max-width: 1279px) {
+  .topbar-inner {
+    flex-wrap: wrap;
+    height: auto;
+    padding-top: 8px;
+    padding-bottom: 0;
+    gap: var(--sp-2);
+  }
+  .brand { height: 40px; }
+  .topbar-tick { display: none; }
+  .global-search { order: 2; flex: 1 1 200px; }
+  .topbar-right { order: 1; margin-left: auto; }
+  .top-channels {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .top-channels::-webkit-scrollbar { display: none; }
+  .top-chn { height: 40px; padding: 0 var(--sp-3); flex: none; }
+}
+
 @media (max-width: 760px) {
   :root { --page-gutter: 10px; --card-pad-x: 12px; --topbar-h: 52px; }
 
@@ -2919,7 +2946,7 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
   .src-filters { padding: 6px var(--card-pad-x) var(--sp-2); }
   .filter-pill { min-height: 26px; padding: 3px 9px; font-size: var(--fs-12); }
 
-  .sel-panel { top: 0; }
+  .sel-panel { top: var(--topbar-real-h); }
   .panel-head { min-height: 42px; }
   .matchday-strip { grid-template-columns: repeat(10, minmax(46px, 1fr)); padding: 6px var(--card-pad-x); }
   .md-chip { padding: 5px 3px; }
@@ -3139,6 +3166,21 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
     text-align: center;
     pointer-events: none;
   }
+}
+
+/* 极窄屏（≤340，iPhone SE 一代 / 老安卓）：再收一档留白与字号，避免 4px 溢出 */
+@media (max-width: 340px) {
+  :root { --page-gutter: 8px; --card-pad-x: 10px; }
+  .brand-text h1 { font-size: var(--fs-13); }
+  .icon-btn { width: 28px; height: 28px; }
+  .tz-select { max-width: 62px; }
+  .data-badge { max-width: 92px; padding: 0 7px; }
+  .matchday-strip { grid-template-columns: repeat(10, minmax(42px, 1fr)); }
+  .match-main { grid-template-columns: 40px minmax(0, 1fr) auto; }
+  .score-box { min-width: 46px; }
+  .filter-pill { padding: 5px 8px; font-size: var(--fs-10); }
+  .mobile-dock { width: calc(100vw - 12px); }
+  .dock-num { display: none; }
 }
 
 /* 触屏设备（不论宽度）：控件视觉高度抬到 32–34。

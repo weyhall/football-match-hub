@@ -3786,8 +3786,26 @@
   }
 
   /* ---------- 启动 ---------- */
+  /* 顶栏在窄屏会折成两行（品牌行 + 频道行），固定 --topbar-h 会算错吸顶偏移，
+     导致比赛日条被顶栏压住。用 ResizeObserver 把真实高度写回 CSS 变量。 */
+  function syncTopbarHeight() {
+    const bar = document.querySelector('.topbar')
+    if (!bar) return
+    const apply = () => {
+      const h = Math.round(bar.getBoundingClientRect().height)
+      if (h > 0) document.documentElement.style.setProperty('--topbar-real-h', `${h}px`)
+    }
+    apply()
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(apply).observe(bar)
+    } else {
+      window.addEventListener('resize', apply)
+    }
+  }
+
   async function init() {
     initPrefsAndParams()
+    syncTopbarHeight()
     try {
       const [liteRes] = await Promise.all([
         fetch('data/snapshot-lite.json').catch(() => null),
