@@ -1220,9 +1220,10 @@ async function routeApi(request, env, url) {
     if (!auth) return json({ error: '请先登录' }, 401)
     let bound = null
     try {
-      for await (const { name, value } of env.USERS_KV.list({ prefix: 'tg:chat:' })) {
-        const c = JSON.parse(value)
-        if (c?.userKey === auth.usernameLower) { bound = Number(name.slice('tg:chat:'.length)); break }
+      const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+      for (const k of listed) {
+        const c = JSON.parse(await env.USERS_KV.get(k.name) || 'null')
+        if (c?.userKey === auth.usernameLower) { bound = Number(k.name.slice('tg:chat:'.length)); break }
       }
     } catch { /* ignore */ }
     return json({ bound: Boolean(bound), chatId: bound || null, botUsername: String(env.TG_BOT_USERNAME || '').replace(/^@/, '') })
@@ -1232,10 +1233,11 @@ async function routeApi(request, env, url) {
     if (!auth) return json({ error: '请先登录' }, 401)
     let removed = 0
     try {
-      for await (const { name, value } of env.USERS_KV.list({ prefix: 'tg:chat:' })) {
+      const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+      for (const k of listed) {
         try {
-          if (JSON.parse(value)?.userKey === auth.usernameLower) {
-            await env.USERS_KV.delete(name)
+          if (JSON.parse(await env.USERS_KV.get(k.name) || 'null')?.userKey === auth.usernameLower) {
+            await env.USERS_KV.delete(k.name)
             removed++
           }
         } catch { /* 脏数据跳过 */ }
@@ -1486,7 +1488,11 @@ async function tgGetUserKey(env, chatId) {
 }
 
 async function tgLoadSnapshot(env) {
-  try { return JSON.parse((await env.DATA_R2.get('snapshot.json'))?.body || 'null') } catch { return null }
+  try {
+    const obj = await env.DATA_R2.get('snapshot.json')
+    if (!obj?.body) return null
+    return JSON.parse(await new Response(obj.body).text())
+  } catch { return null }
 }
 
 /* 关注球队清单文本 */
@@ -1605,13 +1611,14 @@ async function tgRunTick(env) {
   if (lastRaw && Date.now() - Number(lastRaw) < TG_TICK_COOLDOWN_MS) return { skipped: 'cooldown' }
   await env.USERS_KV.put('tg:tick:last', String(Date.now()), { expirationTtl: 3600 })
 
-  // 1) 已绑定的 chat
+  // 1) 已绑定的 chat（注意：KV list() 返回 { keys, list_complete }，需逐个 get 取 value）
   const chats = []
   try {
-    for await (const { name, value } of env.USERS_KV.list({ prefix: 'tg:chat:' })) {
+    const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+    for (const k of listed) {
       try {
-        const c = JSON.parse(value)
-        if (c?.userKey) chats.push({ chatId: Number(name.slice('tg:chat:'.length)), userKey: c.userKey })
+        const c = JSON.parse(await env.USERS_KV.get(k.name) || 'null')
+        if (c?.userKey) chats.push({ chatId: Number(k.name.slice('tg:chat:'.length)), userKey: c.userKey })
       } catch { /* 脏数据跳过 */ }
     }
   } catch (err) { console.error('[tg] list failed:', err?.message) }
@@ -1619,12 +1626,18 @@ async function tgRunTick(env) {
 
   // 2) 快照 + 球员中文名表
   let snap = null
-  try { snap = JSON.parse((await env.DATA_R2.get('snapshot.json'))?.body || 'null') } catch { /* ignore */ }
+  try {
+    const obj = await env.DATA_R2.get('snapshot.json')
+    if (obj?.body) snap = JSON.parse(await new Response(obj.body).text())
+  } catch (err) { console.error('[tg] snapshot read failed:', err?.message) }
   if (!snap?.leagues?.length) return { skipped: 'no snapshot' }
   const zhMap = new Map()
   try {
-    const zh = JSON.parse((await env.DATA_R2.get('player-zh.json'))?.body || 'null')
-    for (const [en, zhName] of Object.entries(zh || {})) zhMap.set(String(en).toLowerCase(), zhName)
+    const zhObj = await env.DATA_R2.get('player-zh.json')
+    if (zhObj?.body) {
+      const zh = JSON.parse(await new Response(zhObj.body).text())
+      for (const [en, zhName] of Object.entries(zh || {})) zhMap.set(String(en).toLowerCase(), zhName)
+    }
   } catch { /* 中文名缺失则用英文 */ }
 
   const now = Date.now()
