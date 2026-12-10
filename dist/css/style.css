@@ -63,6 +63,28 @@
   --gold: #f2c230;
   --gold-ink: #866500;
 
+  /* ---- kantai 演进：令牌补充（2026-12-10 同步线上版） ---- */
+  --brand-hover: #2f66c8;              /* 品牌蓝 hover 态 */
+  --garnet-hover: #b3294f;             /* 酒红 hover 态 */
+  --garnet-bright: #ff6f8f;            /* 亮酒红：直播大数字 / 深色面强调 */
+  --garnet-tint: #fbeaef;              /* 酒红浅底 */
+  --garnet-tint-line: #f2cad6;
+  --var: #8e44ad;                      /* 紫罗兰：欧战等次级语义 */
+  --chip-live-bg: rgba(200, 54, 95, 0.12);
+  --chip-live-ink: #b3294f;
+  --of-grad: linear-gradient(90deg, var(--brand), var(--live)); /* 蓝→酒红渐变（导航发丝线/强调条） */
+  --hero-scrim-1: #15213a;             /* hero 图左缘压暗 */
+  --hero-scrim-2: #1d2a44;             /* hero 图右缘压暗（文字区） */
+  --hero-glass: rgba(9, 19, 42, 0.68); /* hero 玻璃胶囊底 */
+  --hero-hairline: rgba(255, 255, 255, 0.16);
+  --hero-ink: #ffffff;                 /* hero 图上文字主色 */
+  --hero-ink-2: rgba(255, 255, 255, 0.86);
+  --hero-ink-3: rgba(255, 255, 255, 0.72);
+  --hero-accent: #93c5fd;
+  /* 近况评分 6 档（积分榜近 5 场色块） */
+  --rate-1: #b4453a; --rate-2: #8f5f12; --rate-3: #6f6a5f;
+  --rate-4: #4c6b57; --rate-5: #1e3a2e; --rate-6: #101c17;
+
   /* ---- 实色块上的文字 ---- */
   --inv: var(--ink);
   --inv-text: var(--card);
@@ -196,6 +218,22 @@ html[data-theme="dark"] {
   --gold: #f2c230;
   --gold-ink: #f2c230;
 
+  /* ---- kantai 演进：深色对应值 ---- */
+  --brand-hover: #8fb3f2;
+  --garnet-hover: #f0a0b6;
+  --garnet-bright: #ff9db3;
+  --garnet-tint: rgba(224, 112, 143, 0.16);
+  --garnet-tint-line: rgba(224, 112, 143, 0.36);
+  --var: #c39bd3;
+  --chip-live-bg: rgba(255, 111, 143, 0.18);
+  --chip-live-ink: #ff9db3;
+  --hero-scrim-1: #0f131a;
+  --hero-scrim-2: #1b222d;
+  --hero-glass: rgba(15, 19, 26, 0.78);
+  --hero-hairline: rgba(255, 255, 255, 0.14);
+  --rate-1: #e2705f; --rate-2: #d9a15e; --rate-3: #a29c90;
+  --rate-4: #7fa08a; --rate-5: #a8c9b4; --rate-6: #dfeee5;
+
   --inv: #f0f4f8;
   --inv-text: #0f131a;
   --focus: var(--brand);
@@ -326,6 +364,16 @@ button { cursor: pointer; }
   backdrop-filter: saturate(180%) blur(16px);
   -webkit-backdrop-filter: saturate(180%) blur(16px);
   border-bottom: 1px solid var(--line);
+}
+/* kantai 标志：导航底缘蓝→酒红渐变发丝线 */
+.topbar::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--brand), var(--live), transparent 85%);
+  pointer-events: none;
 }
 .topbar-inner {
   max-width: 1600px;
@@ -2740,6 +2788,54 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
   border-color: var(--brand);
   background: var(--card);
 }
+/* ---- Telegram 推送绑定弹窗 ---- */
+.tg-modal { max-width: 440px; }
+.tg-status {
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+  margin: 0 0 var(--sp-3);
+}
+.tg-steps { font-size: var(--fs-14); font-weight: var(--fw-semibold); margin: 0 0 var(--sp-2); }
+.tg-steps-list {
+  margin: 0 0 var(--sp-4);
+  padding-left: var(--sp-5);
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  line-height: 1.9;
+}
+.tg-steps-list code {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  padding: 0 5px;
+  font-size: var(--fs-12);
+}
+.tg-link-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px dashed var(--brand-line);
+  border-radius: var(--r-2);
+  background: var(--brand-soft);
+}
+.tg-link-box code {
+  font-size: var(--fs-12);
+  color: var(--brand-text);
+  word-break: break-all;
+  line-height: 1.6;
+}
+.tg-note { font-size: var(--fs-12); color: var(--ink-4); margin: var(--sp-3) 0 0; }
+.tg-bound-text { font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--win); margin: 0 0 var(--sp-3); }
+.tg-feature-list {
+  margin: 0 0 var(--sp-4);
+  padding-left: var(--sp-5);
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  line-height: 2;
+}
+.tg-unbind-btn { width: 100%; }
+
 .picker-body { padding: var(--sp-3) var(--sp-5); overflow-y: auto; flex: 1; min-height: 220px; max-height: 420px; }
 .fav-picker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: var(--sp-2); }
 .picker-card {
@@ -3201,7 +3297,181 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
 }
 
 /* ==================================================================
-   16. 降级与收尾
+   16. kantai 演进组件：Hero 横幅 / 比分翻转 / 交错入场 / 微交互
+   （同步自 kantai.bwin369.fun 线上版，2026-12-10）
+   ================================================================== */
+
+/* ---- Hero 横幅：大图 + 双向压暗 + 玻璃数据胶囊 ---- */
+.hero-wrap {
+  width: 100%;
+  margin-bottom: var(--section-gap, 12px);
+}
+.hero-card {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--r-4);
+  overflow: hidden;
+  min-height: clamp(140px, 13.5vw, 210px);
+  border: 1px solid var(--line);
+  /* 无实拍图时的底图：深海军蓝双层渐变（kantai hero scrim 同色系） */
+  background:
+    radial-gradient(120% 140% at 85% 20%, rgba(147, 197, 253, 0.14), transparent 55%),
+    linear-gradient(120deg, #101a2e 0%, #15213a 45%, #1d2a44 100%);
+}
+html[data-theme="dark"] .hero-card { border-color: var(--hero-hairline); }
+.hero-inner {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  min-height: clamp(140px, 13.5vw, 210px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+}
+.hero-title {
+  color: var(--hero-ink);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.hero-title .hero-eyebrow {
+  display: block;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.08em;
+  color: var(--hero-ink-3);
+  margin-bottom: var(--sp-1);
+}
+.hero-title h1 {
+  margin: 0;
+  font-size: var(--fs-h1, var(--fs-24));
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-h1, 1.22);
+  letter-spacing: -0.01em;
+}
+/* 玻璃数据胶囊：LIVE 大数字用亮酒红 */
+.hero-stats {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--hero-hairline);
+  border-radius: var(--r-3);
+  background: var(--hero-glass);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--hero-ink);
+  flex-shrink: 0;
+}
+.hero-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 44px;
+}
+.hero-stat-label {
+  font-size: var(--fs-12);
+  letter-spacing: 0.04em;
+  color: var(--hero-ink-3);
+  font-weight: var(--fw-medium);
+}
+.hero-stat-num {
+  font-size: var(--fs-20);
+  font-weight: var(--fw-bold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.hero-stat-num--live {
+  color: var(--garnet-bright);
+  font-size: var(--fs-24);
+}
+.hero-stat-num--idle { color: var(--hero-ink-3); }
+.hero-stat-unit {
+  font-size: var(--fs-12);
+  color: var(--hero-ink-3);
+  margin-left: 2px;
+  font-weight: var(--fw-medium);
+}
+.hero-stats-divider {
+  width: 1px;
+  height: 28px;
+  background: var(--hero-hairline);
+}
+/* LIVE 呼吸点 */
+.hero-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--garnet-bright);
+  flex-shrink: 0;
+  animation: hero-breath 2s ease-out infinite;
+}
+@keyframes hero-breath {
+  0%   { box-shadow: 0 0 0 0 rgba(255, 111, 143, 0.55); }
+  70%  { box-shadow: 0 0 0 7px rgba(255, 111, 143, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 111, 143, 0); }
+}
+
+/* ---- 比分翻转：直播比分变化时 0.32s 翻牌 ---- */
+@keyframes fm-score-flip {
+  0%   { transform: rotateX(0deg); opacity: 1; }
+  45%  { transform: rotateX(90deg); opacity: 0.2; }
+  55%  { transform: rotateX(-90deg); opacity: 0.2; }
+  100% { transform: rotateX(0deg); opacity: 1; }
+}
+.score-box.flipping {
+  animation: fm-score-flip 0.32s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  transform-origin: 50% 50%;
+}
+
+/* ---- 交错入场：列表项按 --i 依次浮入 ---- */
+@keyframes fm-row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+.match.row-in {
+  animation: fm-row-in 0.24s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation-delay: calc(var(--i, 0) * 14ms);
+}
+
+/* ---- 微交互：悬停抬升 / 按下回弹 / 焦点环 ---- */
+.fm-lift {
+  transition:
+    transform var(--dur-2) var(--ease-out),
+    background-color var(--dur-2) var(--ease-out),
+    border-color var(--dur-2) var(--ease-out),
+    box-shadow var(--dur-2) var(--ease-out);
+}
+.fm-lift:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--sh-2);
+}
+.fm-lift:active {
+  transition-duration: var(--dur-1);
+  transform: scale(0.985);
+}
+.fm-focus:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.fm-focus-inset:focus-visible { outline-offset: -2px; }
+
+/* ---- 分组头：次级面 + 上下发丝线（联赛分组分隔） ---- */
+.group-head {
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---- 吸顶面板 stuck 态：贴顶后浮起阴影 ---- */
+.sel-panel[data-stuck="true"] {
+  box-shadow: var(--sh-2);
+  border-bottom-color: var(--line);
+}
+
+/* ==================================================================
+   17. 降级与收尾
    ================================================================== */
 /* 减少动画：动画与过渡瞬时完成（阴影/底色反馈保留） */
 @media (prefers-reduced-motion: reduce) {

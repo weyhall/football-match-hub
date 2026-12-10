@@ -456,6 +456,15 @@
     favPickerSelected: $('favPickerSelected'),
     favPickerCancel: $('favPickerCancel'),
     favPickerSave: $('favPickerSave'),
+    tgOverlay: $('tgOverlay'),
+    tgModal: $('tgModal'),
+    tgClose: $('tgClose'),
+    tgStatus: $('tgStatus'),
+    tgBoundBox: $('tgBoundBox'),
+    tgBindBox: $('tgBindBox'),
+    tgLink: $('tgLink'),
+    tgGenLink: $('tgGenLink'),
+    tgUnbindBtn: $('tgUnbindBtn'),
     mobileDock: $('mobileDock'),
     dockTrack: $('dockTrack'),
     dockPill: $('dockPill'),
@@ -465,6 +474,11 @@
     srcLiveCount: $('srcLiveCount'),
     selLiveBadge: $('selLiveBadge'),
     runMeta: $('runMeta'),
+    heroEyebrow: $('heroEyebrow'),
+    heroTitle: $('heroTitle'),
+    heroLive: $('heroLive'),
+    heroToday: $('heroToday'),
+    heroLeagues: $('heroLeagues'),
     kpiLive: $('kpiLive'),
     kpiLeagues: $('kpiLeagues'),
     kpiMatches: $('kpiMatches'),
@@ -1003,6 +1017,74 @@
     els.favPickerModal.hidden = true
   }
 
+  /* ---------- Telegram 推送弹窗 ---------- */
+  async function openTgModal() {
+    if (!state.auth.user) {
+      openAuthModal('login', '登录后即可绑定 Telegram 观赛提醒')
+      return
+    }
+    els.tgOverlay.hidden = false
+    els.tgModal.hidden = false
+    els.tgStatus.textContent = '检测绑定状态…'
+    els.tgBoundBox.hidden = true
+    els.tgBindBox.hidden = false
+    els.tgLink.textContent = '点击下方按钮生成'
+    try {
+      const res = await fetch('/api/tg/status', { credentials: 'same-origin' })
+      const data = await res.json()
+      if (data.botUsername) {
+        state.tgBotUsername = data.botUsername
+      }
+      if (data.bound) {
+        els.tgStatus.textContent = ''
+        els.tgBindBox.hidden = true
+        els.tgBoundBox.hidden = false
+      } else {
+        els.tgStatus.textContent = '尚未绑定'
+      }
+    } catch (err) {
+      els.tgStatus.textContent = '状态获取失败，可先生成绑定链接重试'
+    }
+  }
+
+  function closeTgModal() {
+    els.tgOverlay.hidden = true
+    els.tgModal.hidden = true
+  }
+
+  async function genTgBindLink() {
+    els.tgGenLink.disabled = true
+    els.tgGenLink.textContent = '生成中…'
+    try {
+      const res = await fetch('/api/tg/bind-link', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+      const data = await res.json()
+      if (!res.ok || !data.token) throw new Error(data.error || '生成失败')
+      const username = state.tgBotUsername || data.botUsername || ''
+      const link = username
+        ? `https://t.me/${username}?start=${data.token}`
+        : `https://t.me/${data.token}` // 兜底：无用户名时直接以 start 参数打开
+      els.tgLink.textContent = link
+      els.tgLink.dataset.link = link
+      try {
+        await navigator.clipboard.writeText(link)
+        els.tgGenLink.textContent = '已生成并复制 ✓'
+        showToast('绑定链接已复制，去 Telegram 打开即可')
+      } catch {
+        els.tgGenLink.textContent = '已生成（请手动复制上方链接）'
+      }
+      setTimeout(() => { els.tgGenLink.disabled = false; els.tgGenLink.textContent = '重新生成' }, 4000)
+    } catch (err) {
+      els.tgGenLink.disabled = false
+      els.tgGenLink.textContent = '生成失败，重试'
+      showToast(err.message || '生成绑定链接失败')
+    }
+  }
+
   function renderFavPicker() {
     els.favPickerLeagues.innerHTML = LEAGUE_CODES.map((code) => {
       const m = LEAGUE_META[code]
@@ -1384,6 +1466,28 @@
     if (els.selLiveBadge) {
       els.selLiveBadge.hidden = liveCount === 0
       if (liveCount > 0) els.selLiveBadge.innerHTML = `<span class="status-dot"></span>LIVE ${liveCount}`
+    }
+  }
+
+  /* ---------- Hero 横幅（kantai 演进：玻璃数据胶囊） ---------- */
+  function renderHero() {
+    const meta = LEAGUE_META[state.league] || LEAGUE_META.all
+    if (els.heroEyebrow) els.heroEyebrow.textContent = `${meta.name} · 实时比分`
+    const all = getActiveFixtures()
+    let live = 0
+    let today = 0
+    const todayStr = todayInTz(state.tz)
+    for (const f of all) {
+      if (f.status === 'in') live++
+      if (dateInTz(f.ko, state.tz) === todayStr) today++
+    }
+    if (els.heroLive) els.heroLive.textContent = String(live)
+    if (els.heroToday) els.heroToday.textContent = String(today)
+    if (els.heroLeagues) {
+      const n = (state.league === 'all' || state.league === 'fav')
+        ? state.snapshot.leagues.length
+        : 1
+      els.heroLeagues.textContent = String(n)
     }
   }
 
@@ -1819,7 +1923,7 @@
     </div>`
   }
 
-  function renderMatchCard(f) {
+  function renderMatchCard(f, rowIdx = 0) {
     const meta = LEAGUE_META[f.league] || LEAGUE_META.all
     const isLive = f.status === 'in'
     const isDone = f.status === 'post'
@@ -1867,7 +1971,7 @@
       ? (expanded ? '收起赛况 ▲' : '赛况与事件 ▾')
       : (expanded ? '收起战绩 ▲' : '对比与交锋 ▾')
 
-    return `<article class="match" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--match-accent:${meta.color}">
+    return `<article class="match row-in" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--i:${rowIdx}, --match-accent:${meta.color}">
       <div class="match-main">
         <div class="match-status-col">${statusCol}</div>
         <div class="team home ${f.home.win ? 'win' : ''}">
@@ -1906,6 +2010,7 @@
       els.fixturesSummary.textContent = '登录后查看专属赛程'
       if (els.runMeta) els.runMeta.textContent = '0 场'
       if (els.kpiMatches) els.kpiMatches.textContent = '00'
+      renderHero()
       els.fixtures.innerHTML = `
         <div class="empty">
           <div class="empty-icon">⭐</div>
@@ -1924,6 +2029,7 @@
       els.fixturesSummary.textContent = '尚未关注任何球队'
       if (els.runMeta) els.runMeta.textContent = '0 场'
       if (els.kpiMatches) els.kpiMatches.textContent = '00'
+      renderHero()
       els.fixtures.innerHTML = `
         <div class="empty">
           <div class="empty-icon">⚽</div>
@@ -1959,6 +2065,7 @@
     }
     if (els.runMeta) els.runMeta.textContent = `${list.length} 场`
     if (els.kpiMatches) els.kpiMatches.textContent = String(list.length).padStart(2, '0')
+    renderHero()
 
     if (!list.length) {
       const days = idx.matchdays.get(state.league) || []
@@ -2000,7 +2107,8 @@
           </div>
           <span class="date-divider-count">${matches.length} 场</span>
         </div>`)
-      for (const f of matches) html.push(renderMatchCard(f))
+      let rowBase = groupIdx * 100
+      matches.forEach((f, i) => html.push(renderMatchCard(f, rowBase + i)))
     }
     els.fixtures.innerHTML = html.join('')
   }
@@ -3623,6 +3731,7 @@
       const act = item.dataset.userAction
       if (act === 'view-favs') selectLeague('fav')
       else if (act === 'manage-favs') openFavPicker()
+      else if (act === 'tg-push') openTgModal()
       else if (act === 'logout') handleLogout()
     })
     els.authClose.addEventListener('click', closeAuthModal)
@@ -3677,6 +3786,25 @@
       renderFavPicker()
     })
     els.favPickerSave.addEventListener('click', saveFavPicker)
+
+    // Telegram 推送弹窗交互
+    els.tgClose.addEventListener('click', closeTgModal)
+    els.tgOverlay.addEventListener('click', closeTgModal)
+    els.tgGenLink.addEventListener('click', genTgBindLink)
+    els.tgUnbindBtn.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/tg/unbind', { method: 'POST', credentials: 'same-origin' })
+        const data = await res.json()
+        if (res.ok) {
+          showToast('已解绑')
+          closeTgModal()
+        } else {
+          showToast(data.error || '解绑失败')
+        }
+      } catch {
+        showToast('解绑请求失败')
+      }
+    })
 
     // 全局搜索
     bindMobileDock()
