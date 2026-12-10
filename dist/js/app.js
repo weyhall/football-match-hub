@@ -8,15 +8,16 @@
   const STORAGE_REGION = 'fmh_watch_region'
 
   const LEAGUE_META = {
-    all: { code: 'all', name: '全部赛事', en: 'Top 5 + UEFA', color: '#059669' },
-    fav: { code: 'fav', name: '我的关注', en: 'My Teams', color: '#d97706' },
-    'eng.1': { code: 'eng.1', name: '英超', en: 'Premier League', color: '#7c3aed' },
-    'esp.1': { code: 'esp.1', name: '西甲', en: 'La Liga', color: '#e11d48' },
-    'ita.1': { code: 'ita.1', name: '意甲', en: 'Serie A', color: '#0284c7' },
-    'ger.1': { code: 'ger.1', name: '德甲', en: 'Bundesliga', color: '#dc2626' },
-    'fra.1': { code: 'fra.1', name: '法甲', en: 'Ligue 1', color: '#2563eb' },
-    'uefa.champions': { code: 'uefa.champions', name: '欧冠', en: 'Champions League', color: '#4f46e5' },
-    'uefa.europa': { code: 'uefa.europa', name: '欧联', en: 'Europa League', color: '#f97316' },
+    // 联赛识别色：只用于 7px 圆点与联赛标签。取低饱和深色，保证在 tint 底上可读。
+    all: { code: 'all', name: '全部赛事', en: 'Top 5 + UEFA', color: '#3470d0' },
+    fav: { code: 'fav', name: '我的关注', en: 'My Teams', color: '#8f5f12' },
+    'eng.1': { code: 'eng.1', name: '英超', en: 'Premier League', color: '#6d3fa8' },
+    'esp.1': { code: 'esp.1', name: '西甲', en: 'La Liga', color: '#c0392b' },
+    'ita.1': { code: 'ita.1', name: '意甲', en: 'Serie A', color: '#1b6fa8' },
+    'ger.1': { code: 'ger.1', name: '德甲', en: 'Bundesliga', color: '#8e1b1b' },
+    'fra.1': { code: 'fra.1', name: '法甲', en: 'Ligue 1', color: '#2c3e8f' },
+    'uefa.champions': { code: 'uefa.champions', name: '欧冠', en: 'Champions League', color: '#3f3a9e' },
+    'uefa.europa': { code: 'uefa.europa', name: '欧联', en: 'Europa League', color: '#b45309' },
   }
   const LEAGUE_CODES = ['eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1', 'uefa.champions', 'uefa.europa']
   const MAX_FAVORITES = 30
@@ -460,6 +461,13 @@
     dockPill: $('dockPill'),
     dockFavDot: $('dockFavDot'),
     backTopBtn: $('backTopBtn'),
+    topChannels: $('topChannels'),
+    srcLiveCount: $('srcLiveCount'),
+    selLiveBadge: $('selLiveBadge'),
+    runMeta: $('runMeta'),
+    kpiLive: $('kpiLive'),
+    kpiLeagues: $('kpiLeagues'),
+    kpiMatches: $('kpiMatches'),
     toast: $('toast'),
   }
 
@@ -1098,8 +1106,9 @@
   function toggleTheme() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
     document.documentElement.dataset.theme = next
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#0f131a' : '#f5f7fa')
     setStored(STORAGE_THEME, next)
-    showToast(next === 'dark' ? '已切换至夜间看球模式' : '已切换至浅色模式')
+    showToast(next === 'dark' ? '已切换至夜间模式' : '已切换至日间模式')
   }
 
   /* ---------- 派生索引构建 ---------- */
@@ -1291,7 +1300,10 @@
       return d >= today && d <= weekEnd
     }).length
 
+    const countLive = (l) => l.fixtures.filter((f) => f.status === 'in').length
+
     const totalWeek = state.snapshot.leagues.reduce((s, l) => s + countUpcoming(l), 0)
+    const totalLive = state.snapshot.leagues.reduce((s, l) => s + countLive(l), 0)
     const followedIds = getFollowedTeamIds()
     const favWeek = followedIds.size
       ? state.snapshot.leagues.reduce((s, l) => s + l.fixtures.filter((f) => {
@@ -1303,23 +1315,35 @@
           return followedIds.has(String(f.home.id)) || followedIds.has(String(f.away.id))
         }).length, 0)
       : 0
+
+    if (els.srcLiveCount) {
+      els.srcLiveCount.textContent = totalLive > 0 ? `LIVE ${totalLive}` : `${state.snapshot.leagues.length} 项赛事`
+      els.srcLiveCount.classList.toggle('is-live', totalLive > 0)
+    }
+
     const tabsData = [
-      { ...LEAGUE_META.all, count: totalWeek },
-      { ...LEAGUE_META.fav, count: state.auth.user ? favWeek : '登录', isFavTab: true },
-      ...state.snapshot.leagues.map((l) => ({
+      { ...LEAGUE_META.all, idx: '', count: totalWeek, live: totalLive },
+      { ...LEAGUE_META.fav, idx: '', count: state.auth.user ? favWeek : '登录', isFavTab: true, live: 0 },
+      ...state.snapshot.leagues.map((l, i) => ({
         ...LEAGUE_META[l.code],
+        idx: String(i + 1).padStart(2, '0'),
         count: countUpcoming(l),
+        live: countLive(l),
       })),
     ]
 
     els.tabs.innerHTML = tabsData.map((t) => `
       <button type="button" class="league-tab ${t.code === state.league ? 'active' : ''}" data-code="${t.code}" style="--tab-color:${t.color}">
-        <span class="tab-dot"></span>
-        <span class="tab-text">
-          <span>${t.isFavTab ? '★ ' : ''}${esc(t.name)}</span>
-          <span class="tab-en">${esc(t.en)}</span>
+        <span class="tab-main-left">
+          ${t.idx ? `<span class="tab-idx">${t.idx}</span>` : `<span class="tab-dot"></span>`}
+          <span class="tab-text">
+            <span>${t.isFavTab ? '★ ' : ''}${esc(t.name)}</span>
+          </span>
         </span>
-        <span class="tab-count" title="${t.isFavTab ? '关注球队近7天待赛场次' : '近7天待赛场次'}">${esc(t.count)}</span>
+        <span class="tab-right-meta">
+          ${t.live > 0 ? `<span class="tab-live-dot" title="进行中 ${t.live} 场"><span class="status-dot"></span>${t.live}</span>` : ''}
+          <span class="tab-count" title="${t.isFavTab ? '关注球队近7天待赛场次' : '近7天待赛场次'}">${esc(t.count)}</span>
+        </span>
       </button>
     `).join('')
   }
@@ -1328,32 +1352,44 @@
     els.viewMode.querySelectorAll('.seg-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.view === state.view)
     })
-    els.dateControls.hidden = state.view !== 'day'
+    els.dateControls.hidden = false
 
-    const hasLive = sourceFixtures.some((f) => f.status === 'in')
-    if (state.statusFilter === 'in' && !hasLive) state.statusFilter = 'ALL'
+    let liveCount = 0
+    let preCount = 0
+    let postCount = 0
+    for (const f of sourceFixtures) {
+      if (f.status === 'in') liveCount++
+      else if (f.status === 'pre') preCount++
+      else if (f.status === 'post') postCount++
+    }
+    if (state.statusFilter === 'in' && liveCount === 0) state.statusFilter = 'ALL'
 
     const pills = [
-      { key: 'ALL', label: '全部' },
-      ...(hasLive ? [{ key: 'in', label: '直播中', cls: 'live-pill' }] : []),
-      { key: 'pre', label: '未开赛' },
-      { key: 'post', label: '已完赛' },
+      { key: 'ALL', label: '全部', count: sourceFixtures.length },
+      { key: 'in', label: '直播', count: liveCount, cls: 'live-pill' },
+      { key: 'pre', label: '未赛', count: preCount },
+      { key: 'post', label: '完场', count: postCount },
     ]
     els.statusFilter.innerHTML = pills.map((p) => `
       <button type="button" class="filter-pill ${p.cls || ''} ${state.statusFilter === p.key ? 'active' : ''}" data-status="${p.key}">
-        ${esc(p.label)}
+        <span>${esc(p.label)}</span><span class="pill-cnt">${p.count}</span>
       </button>
     `).join('')
+
+    if (els.kpiLive) els.kpiLive.textContent = String(liveCount).padStart(2, '0')
+    if (els.kpiLeagues) {
+      const nLeagues = (state.league === 'all' || state.league === 'fav') ? state.snapshot.leagues.length : 1
+      els.kpiLeagues.textContent = String(nLeagues).padStart(2, '0')
+    }
+    if (els.selLiveBadge) {
+      els.selLiveBadge.hidden = liveCount === 0
+      if (liveCount > 0) els.selLiveBadge.innerHTML = `<span class="status-dot"></span>LIVE ${liveCount}`
+    }
   }
 
   function renderMatchdayStrip() {
     const days = idx.matchdays.get(state.league) || []
-    if (!days.length) {
-      els.prev.disabled = true
-      els.next.disabled = true
-      els.matchdayStrip.innerHTML = ''
-      return
-    }
+    const countMap = new Map(days.map((d) => [d.date, d.count]))
     const prevDay = [...days].reverse().find((d) => d.date < state.date)
     const nextDay = days.find((d) => d.date > state.date)
     els.prev.disabled = !prevDay
@@ -1363,18 +1399,29 @@
     els.prev.title = prevDay ? `上一比赛日：${prevDay.date}（${prevDay.count} 场）` : '没有更早的比赛日'
     els.next.title = nextDay ? `下一比赛日：${nextDay.date}（${nextDay.count} 场）` : '没有更晚的比赛日'
 
-    // 围绕当前日期（或最近比赛日）截取 15 个比赛日展示
-    let centerIdx = days.findIndex((d) => d.date >= state.date)
-    if (centerIdx === -1) centerIdx = days.length - 1
-    const start = Math.max(0, Math.min(centerIdx - 6, days.length - 15))
-    const slice = days.slice(start, start + 15)
+    const today = todayInTz(state.tz)
+    const anchor = state.view === 'day' ? state.date : today
+    const stripDates = []
+    for (let offset = -3; offset <= 6; offset++) {
+      stripDates.push(shiftDate(anchor, offset))
+    }
 
-    els.matchdayStrip.innerHTML = slice.map((d) => `
-      <button type="button" class="md-chip ${d.date === state.date ? 'active' : ''}" data-md="${d.date}">
-        <span>${fmtDateShort(d.date)}</span>
-        <span class="md-chip-count">${d.count}</span>
-      </button>
-    `).join('')
+    const activeDate = state.view === 'day' ? state.date : today
+    els.matchdayStrip.innerHTML = stripDates.map((iso) => {
+      const [, m, d] = iso.split('-')
+      const dt = new Date(`${iso}T12:00:00Z`)
+      let topLbl = WEEKDAYS[dt.getUTCDay()]
+      if (iso === today) topLbl = '今天'
+      else if (iso === shiftDate(today, -1)) topLbl = '昨天'
+      else if (iso === shiftDate(today, 1)) topLbl = '明天'
+      const cnt = countMap.get(iso) || 0
+      const isActive = iso === activeDate
+      return `<button type="button" class="md-chip ${isActive ? 'active' : ''} ${cnt > 0 ? 'has-match' : 'no-match'}" data-md="${iso}" title="${iso}${cnt ? ` · ${cnt} 场` : ' · 暂无比赛'}">
+        <span class="md-top">${topLbl}</span>
+        <span class="md-day">${Number(d)}</span>
+        <span class="md-mon">${Number(m)}月${cnt > 0 ? `<em class="md-cnt">${cnt}</em>` : ''}</span>
+      </button>`
+    }).join('')
   }
 
   function renderFormDots(records) {
@@ -1778,16 +1825,23 @@
     const isDone = f.status === 'post'
     const stateName = isLive ? 'in' : isDone ? 'post' : 'pre'
 
-    let badge = ''
-    if (isLive) badge = `<span class="badge live">${f.clock ? `进行中 ${esc(f.clock)}` : '直播中'}</span>`
-    else if (isDone) badge = '<span class="badge done">已完赛</span>'
-    else if (f.timeTbd) badge = '<span class="badge tbd">时间待定</span>'
-    else badge = `<span class="badge pre">未开赛</span>`
+    let statusCol = ''
+    if (isLive) {
+      statusCol = `<span class="badge live">${esc(f.clock || 'LIVE')}</span>`
+    } else if (isDone) {
+      statusCol = '<span class="badge done">完场</span>'
+    } else if (f.timeTbd) {
+      statusCol = '<span class="badge tbd">待定</span>'
+    } else {
+      const koDate = dateInTz(f.ko, state.tz).slice(5).replace('-', '/')
+      const koTime = fmtTime(f.ko, state.tz)
+      statusCol = `<span class="ko-stack"><span class="ko-date">${koDate}</span><span class="ko-time">${koTime}</span></span>`
+    }
 
     const showScore = (isDone || isLive) && f.home.score != null && f.away.score != null
     const scoreBox = showScore
-      ? `<div class="score-box">${f.home.score} : ${f.away.score}</div>`
-      : `<div class="score-box pending" title="开球时间（${esc(state.tz)}）">${f.timeTbd ? '待定' : fmtTime(f.ko, state.tz)}</div>`
+      ? `<div class="score-box">${f.home.score} - ${f.away.score}</div>`
+      : `<div class="score-box pending" title="开球时间（${esc(state.tz)}）">VS</div>`
 
     const w = WATCH[f.league]
     const ov = OVERSEAS_TV[f.league]
@@ -1795,12 +1849,12 @@
       `<a class="platform-chip ${p.key}" href="${p.url}" target="_blank" rel="noopener">${p.icon} ${esc(p.name)}</a>`
     ).join('') : ''
     const twChip = ov?.tw
-      ? `<a class="platform-chip tw" href="${ov.tw.url}" target="_blank" rel="noopener" title="${esc(ov.tw.name)}">📡 台：${esc(ov.tw.short)}</a>`
+      ? `<a class="platform-chip tw" href="${ov.tw.url}" target="_blank" rel="noopener" title="${esc(ov.tw.name)}">台: ${esc(ov.tw.short)}</a>`
       : ''
-    const usLine = f.tv?.length ? `美本场 ${esc(f.tv.slice(0, 2).join(' / '))}` : (ov?.us ? esc(ov.us.short) : '')
+    const usLine = f.tv?.length ? `美 ${esc(f.tv.slice(0, 2).join('/'))}` : (ov?.us ? esc(ov.us.short) : '')
     const euLine = ov?.eu ? esc(ov.eu.short) : ''
     const overseasText = [euLine, usLine].filter(Boolean).join(' · ')
-    const tvExtra = overseasText ? `<span class="tv-overseas-badge" title="欧美地区电视与流媒体转播参考">🌍 欧美：${overseasText}</span>` : ''
+    const tvExtra = overseasText ? `<span class="tv-overseas-badge" title="欧美地区电视与流媒体转播参考">欧美: ${overseasText}</span>` : ''
     const logo = (src) => src
       ? `<img class="team-logo" src="${esc(src)}" alt="" loading="lazy">`
       : `<span class="team-logo team-logo-fallback">⚽</span>`
@@ -1814,15 +1868,8 @@
       : (expanded ? '收起战绩 ▲' : '对比与交锋 ▾')
 
     return `<article class="match" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--match-accent:${meta.color}">
-      <div class="match-top">
-        <div class="match-meta-left">
-          ${(state.league === 'all' || state.league === 'fav') ? `<span class="league-pill">${esc(meta.name)}</span>` : ''}
-          ${badge}
-          ${f.venue ? `<span class="venue" title="${esc(f.venue)}">📍 ${esc(f.venue)}</span>` : ''}
-        </div>
-        <span>${fmtTime(f.ko, state.tz)}</span>
-      </div>
       <div class="match-main">
+        <div class="match-status-col">${statusCol}</div>
         <div class="team home ${f.home.win ? 'win' : ''}">
           ${homeFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
           <button type="button" class="team-name-btn" data-team="${esc(f.home.id)}" data-league="${esc(f.league)}" title="${esc(f.home.en || '')}">${esc(f.home.name)}</button>
@@ -1834,13 +1881,17 @@
           <button type="button" class="team-name-btn" data-team="${esc(f.away.id)}" data-league="${esc(f.league)}" title="${esc(f.away.en || '')}">${esc(f.away.name)}</button>
           ${awayFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
         </div>
+        <button type="button" class="match-expand-btn" data-expand="${esc(f.id)}" aria-expanded="${expanded}" title="${expandLabel}">
+          ${expandLabel}
+        </button>
       </div>
       ${scorersStrip}
       <div class="match-foot">
-        <div class="match-foot-left">${chips}${twChip}${tvExtra}</div>
-        <button type="button" class="match-expand-btn" data-expand="${esc(f.id)}" aria-expanded="${expanded}">
-          ${expandLabel}
-        </button>
+        <div class="match-foot-left">
+          ${(state.league === 'all' || state.league === 'fav') ? `<span class="league-pill">${esc(meta.name)}</span>` : ''}
+          ${f.venue ? `<span class="venue" title="${esc(f.venue)}">${esc(f.venue)}</span>` : ''}
+          ${chips}${twChip}${tvExtra}
+        </div>
       </div>
       ${expanded ? renderMatchExtra(f) : ''}
     </article>`
@@ -1849,8 +1900,12 @@
   function renderFixtures() {
     if (state.league === 'fav' && !state.auth.user) {
       renderViewAndFilterControls([])
-      els.dateControls.hidden = true
+      renderMatchdayStrip()
+      els.datePicker.value = state.date
+      els.dateSummary.textContent = '未登录 · 请先登录账号'
       els.fixturesSummary.textContent = '登录后查看专属赛程'
+      if (els.runMeta) els.runMeta.textContent = '0 场'
+      if (els.kpiMatches) els.kpiMatches.textContent = '00'
       els.fixtures.innerHTML = `
         <div class="empty">
           <div class="empty-icon">⭐</div>
@@ -1863,8 +1918,12 @@
     }
     if (state.league === 'fav' && state.auth.favorites.size === 0) {
       renderViewAndFilterControls([])
-      els.dateControls.hidden = true
+      renderMatchdayStrip()
+      els.datePicker.value = state.date
+      els.dateSummary.textContent = '尚未关注球队'
       els.fixturesSummary.textContent = '尚未关注任何球队'
+      if (els.runMeta) els.runMeta.textContent = '0 场'
+      if (els.kpiMatches) els.kpiMatches.textContent = '00'
       els.fixtures.innerHTML = `
         <div class="empty">
           <div class="empty-icon">⚽</div>
@@ -1878,23 +1937,28 @@
 
     const all = getActiveFixtures()
     renderViewAndFilterControls(all)
+    els.datePicker.value = state.date
+    renderMatchdayStrip()
 
     let list = []
     if (state.view === 'day') {
-      els.datePicker.value = state.date
-      renderMatchdayStrip()
       list = all.filter((f) => dateInTz(f.ko, state.tz) === state.date)
       if (state.statusFilter !== 'ALL') {
         list = list.filter((f) => f.status === state.statusFilter)
       }
       const meta = LEAGUE_META[state.league]
-      els.dateSummary.textContent = `${meta.name} · ${list.length} 场`
-      els.fixturesSummary.textContent = `${state.date} · 共 ${list.length} 场`
+      const hd = fmtDateHeading(state.date)
+      els.dateSummary.textContent = `${hd.text} · ${meta.name} · 共 ${list.length} 场`
+      els.fixturesSummary.textContent = `${state.date} · ${list.length} 场`
     } else {
       list = getRecentWindowFixtures(all)
       const meta = LEAGUE_META[state.league]
-      els.fixturesSummary.textContent = `${meta.name} · 近期待赛与近期赛果（${list.length} 场）`
+      const hd = fmtDateHeading(todayInTz(state.tz))
+      els.dateSummary.textContent = `${hd.text} · 近期窗口 · 共 ${list.length} 场`
+      els.fixturesSummary.textContent = `${meta.name} · 近期待赛与赛果`
     }
+    if (els.runMeta) els.runMeta.textContent = `${list.length} 场`
+    if (els.kpiMatches) els.kpiMatches.textContent = String(list.length).padStart(2, '0')
 
     if (!list.length) {
       const days = idx.matchdays.get(state.league) || []
@@ -1923,11 +1987,14 @@
     }
 
     const html = []
+    let groupIdx = 0
     for (const [d, matches] of groups.entries()) {
+      groupIdx++
       const hd = fmtDateHeading(d)
       html.push(`
         <div class="date-divider">
           <div class="date-divider-left">
+            <span class="group-idx">${String(groupIdx).padStart(2, '0')}</span>
             <span>${esc(hd.text)}</span>
             ${hd.rel ? `<span class="date-rel">${hd.rel}</span>` : ''}
           </div>
@@ -3318,6 +3385,26 @@
     els.tabs.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-code]')
       if (btn) selectLeague(btn.dataset.code)
+    })
+
+    // 顶栏 01..05 频道快捷跳转
+    els.topChannels?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-jump]')
+      if (!btn) return
+      const target = btn.dataset.jump
+      els.topChannels.querySelectorAll('.top-chn').forEach((b) => b.classList.toggle('active', b === btn))
+      if (target === 'fav') {
+        selectLeague('fav')
+        return
+      }
+      if (state.league === 'fav') selectLeague('all')
+      const panelMap = {
+        fixtures: $('fixturesPanel'),
+        standings: $('standingsPanel'),
+        watch: $('watchPanel'),
+        teams: $('teamsPanel'),
+      }
+      panelMap[target]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
 
     // 视图切换 & 状态筛选
