@@ -270,6 +270,27 @@ function parseScore(s) {
   return Number.isFinite(n) ? n : null
 }
 
+function normalizeScoreboardDetails(details) {
+  const out = []
+  for (const d of details || []) {
+    if (!d?.scoringPlay && !d?.redCard && !d?.yellowCard) continue
+    let kind = 'yellow'
+    if (d.ownGoal) kind = 'og'
+    else if (d.penaltyKick && d.scoringPlay) kind = 'pen'
+    else if (d.scoringPlay) kind = 'goal'
+    else if (d.redCard) kind = 'red'
+    const athlete = d.athletesInvolved?.[0]
+    out.push({
+      clock: d.clock?.displayValue || '',
+      sec: Number(d.clock?.value || 0),
+      teamId: String(d.team?.id || ''),
+      kind,
+      player: athlete?.displayName || athlete?.shortName || '',
+    })
+  }
+  return out.sort((a, b) => a.sec - b.sec)
+}
+
 function normalizeEspnEvents(data, leagueCode) {
   return (data.events || []).map((ev) => {
     const c = ev.competitions?.[0]
@@ -309,6 +330,7 @@ function normalizeEspnEvents(data, leagueCode) {
         ...(b.names || []),
         ...(b.media?.shortName ? [b.media.shortName] : []),
       ]))],
+      events: normalizeScoreboardDetails(c.details),
     }
   }).filter(Boolean)
 }
@@ -532,7 +554,7 @@ async function handleOpenFootballFallback(env, url) {
 async function handleLiveScoreboard(env, url) {
   const league = url.searchParams.get('league') || ''
   if (!LEAGUE_CFG[league]) return json({ error: '无效的联赛代码' }, 400)
-  const rawDates = (url.searchParams.get('dates') || 'current').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 2)
+  const rawDates = (url.searchParams.get('dates') || 'current').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5)
   if (!rawDates.length || !rawDates.every((d) => d === 'current' || /^\d{8}$/.test(d))) {
     return json({ error: '无效的日期参数' }, 400)
   }
@@ -795,6 +817,154 @@ async function handleLiveEnrich(env, url) {
   }
 }
 
+const DETAIL_KIND_TAG = {
+  goal: '进球',
+  pen: '点球',
+  og: '乌龙',
+  red: '红牌',
+  yellow: '黄牌',
+}
+
+function normalizeEspnSummary(raw) {
+  const headerComp = raw?.header?.competitions?.[0]
+  const competitors = headerComp?.competitors || []
+  const homeSide = competitors.find((x) => x.homeAway === 'home')
+  const awaySide = competitors.find((x) => x.homeAway === 'away')
+  const homeTeamId = String(homeSide?.id || homeSide?.team?.id || '')
+  const awayTeamId = String(awaySide?.id || awaySide?.team?.id || '')
+  const completed = Boolean(headerComp?.status?.type?.completed)
+
+  const events = []
+  for (const k of raw?.keyEvents || []) {
+    const typeSlug = String(k.type?.type || '').toLowerCase()
+    const typeText = String(k.type?.text || '')
+    const combined = `${typeSlug} ${typeText}`
+    const isCard = /card/i.test(combined)
+    const isMissedPen = /missed.*penal|penalty.*saved|penalty.*missed/i.test(combined)
+    if (!k.scoringPlay && !isCard && !isMissedPen) continue
+
+    let kind = null
+    let tag = ''
+    if (/own.?goal/i.test(combined)) {
+      kind = 'og'
+      tag = '乌龙'
+    } else if (/penal/i.test(combined) && k.scoringPlay) {
+      kind = 'pen'
+      tag = '点球'
+    } else if (isMissedPen) {
+      kind = 'pen-miss'
+      tag = '失点'
+    } else if (k.scoringPlay) {
+      kind = 'goal'
+      if (/header/i.test(combined)) tag = '头球'
+      else if (/volley/i.test(combined)) tag = '凌空'
+      else if (/free.?kick/i.test(combined)) tag = '任意球'
+      else tag = '进球'
+    } else if (/yellow.*red|second.*yellow/i.test(combined)) {
+      kind = 'yellow-red'
+      tag = '两黄变红'
+    } else if (/red/i.test(combined)) {
+      kind = 'red'
+      tag = '红牌'
+    } else if (/yellow/i.test(combined)) {
+      kind = 'yellow'
+      tag = '黄牌'
+    }
+    if (!kind) continue
+
+    const p0 = k.participants?.[0]?.athlete
+    const p1 = k.scoringPlay ? k.participants?.[1]?.athlete : null
+    const player = p0?.displayName || p0?.shortName || ''
+    const rawAssist = p1?.displayName || p1?.shortName || ''
+    const assist = rawAssist && rawAssist !== player ? rawAssist : ''
+    events.push({
+      clock: k.clock?.displayValue || '',
+      sec: Number(k.clock?.value || 0),
+      teamId: String(k.team?.id || ''),
+      kind,
+      tag,
+      player,
+      assist,
+    })
+  }
+
+  if (!events.length && headerComp?.details?.length) {
+    for (const d of normalizeScoreboardDetails(headerComp.details)) {
+      events.push({ ...d, tag: DETAIL_KIND_TAG[d.kind] || '', assist: '' })
+    }
+  } else {
+    events.sort((a, b) => a.sec - b.sec)
+  }
+
+  const boxTeams = raw?.boxscore?.teams || []
+  const hBox = boxTeams.find((t) => String(t.team?.id || '') === homeTeamId) || boxTeams[0]
+  const aBox = boxTeams.find((t) => String(t.team?.id || '') === awayTeamId) || boxTeams[1]
+  const findStat = (box, names) => {
+    const row = (box?.statistics || []).find((s) => names.includes(s.name) || names.includes(s.label))
+    return row?.displayValue ?? null
+  }
+  const pairStat = (names) => {
+    const hv = findStat(hBox, names)
+    const av = findStat(aBox, names)
+    return hv != null && av != null ? [String(hv), String(av)] : null
+  }
+  const stats = {
+    possession: pairStat(['possessionPct', 'Possession']),
+    shots: pairStat(['totalShots', 'SHOTS']),
+    shotsOnTarget: pairStat(['shotsOnTarget', 'Shots on Target']),
+    corners: pairStat(['wonCorners', 'Corner Kicks']),
+    fouls: pairStat(['foulsCommitted', 'Fouls']),
+    yellows: pairStat(['yellowCards', 'Yellow Cards']),
+    reds: pairStat(['redCards', 'Red Cards']),
+  }
+
+  return { completed, homeTeamId, awayTeamId, events, stats }
+}
+
+async function handleLiveSummary(env, url) {
+  const league = url.searchParams.get('league') || ''
+  const eventId = (url.searchParams.get('event') || '').trim()
+  if (!LEAGUE_CFG[league] || !/^\d{4,12}$/.test(eventId)) {
+    return json({ ok: false, error: '参数无效' }, 400)
+  }
+
+  const cacheKey = `live:sum:${league}:${eventId}`
+  if (env.USERS_KV) {
+    const cached = await env.USERS_KV.get(cacheKey, 'json')
+    if (cached) return json({ ...cached, cached: true })
+  }
+
+  const blockedKey = 'upstream:espn:blocked'
+  let espnBlocked = false
+  try {
+    espnBlocked = Boolean(await env.USERS_KV?.get(blockedKey, 'json'))
+  } catch (_) { /* 忽略 KV 错误 */ }
+
+  if (espnBlocked) {
+    return json({ ok: false, fallback: 'direct' })
+  }
+
+  try {
+    const raw = await fetchJsonWithTimeout(`${ESPN_SITE}/${league}/summary?event=${eventId}`)
+    const summary = normalizeEspnSummary(raw)
+    const payload = { ok: true, source: 'espn', cached: false, ...summary }
+    if (env.USERS_KV) {
+      await env.USERS_KV.put(cacheKey, JSON.stringify(payload), {
+        expirationTtl: summary.completed ? 86400 : 60,
+      })
+    }
+    return json(payload)
+  } catch (err) {
+    const msg = String(err?.message || '')
+    if (/\b403\b|Forbidden/i.test(msg)) {
+      try {
+        await env.USERS_KV?.put(blockedKey, JSON.stringify({ at: new Date().toISOString(), reason: msg.slice(0, 120) }), { expirationTtl: 3600 })
+      } catch (_) { /* 忽略 */ }
+    }
+    return json({ ok: false, fallback: 'direct' })
+  }
+}
+
 async function handleSourcesStatus(env) {
   let apifbUsedToday = null
   const [snapHead, liteHead, ofHead, lastEdgeLiveSync, lastCronRun, apifbCountRaw] = await Promise.all([
@@ -884,6 +1054,9 @@ async function handleApi(request, env, url) {
   }
   if (url.pathname === '/api/live/standings' && method === 'GET') {
     return handleLiveStandings(env, url)
+  }
+  if (url.pathname === '/api/live/summary' && method === 'GET') {
+    return handleLiveSummary(env, url)
   }
   if (url.pathname === '/api/live/enrich' && method === 'GET') {
     return handleLiveEnrich(env, url)

@@ -554,9 +554,27 @@
   const toCm = (v) => (v ? Math.round(v * 2.54) : null)
   const toKg = (v) => (v ? Math.round(v * 0.45359237) : null)
 
+  let playerZhByName = null
+  const matchSummaryCache = new Map()
+  const matchSummaryPending = new Set()
+
   function zhName(p) {
     if (!state.playerZh) return null
     return state.playerZh[`${p.name}|${p.dob || ''}`]?.zh || null
+  }
+
+  function zhByEnName(enName) {
+    if (!enName) return ''
+    if (state.playerZh && !playerZhByName) {
+      playerZhByName = new Map()
+      for (const [k, v] of Object.entries(state.playerZh)) {
+        const en = k.split('|')[0]?.trim().toLowerCase()
+        if (!en || !v?.zh || playerZhByName.has(en)) continue
+        const cleanZh = String(v.zh).replace(/\s*\([^)]*\)$/, '').trim()
+        if (cleanZh) playerZhByName.set(en, cleanZh)
+      }
+    }
+    return playerZhByName?.get(String(enName).trim().toLowerCase()) || enName
   }
 
   function ensurePlayerZh() {
@@ -566,10 +584,12 @@
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           state.playerZh = d?.names || {}
+          playerZhByName = null
           return state.playerZh
         })
         .catch(() => {
           state.playerZh = {}
+          playerZhByName = null
           return state.playerZh
         })
     }
@@ -707,14 +727,26 @@
 
   /* ---------- 账号与关注 API ---------- */
   async function apiFetch(path, options = {}) {
-    const res = await fetch(path, {
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-      ...options,
-    })
-    let data = null
-    try { data = await res.json() } catch (_) { /* 忽略非 JSON 响应 */ }
-    return { ok: res.ok, status: res.status, data }
+    const { _retried, headers: extraHeaders, signal: userSignal, ...rest } = options
+    const signal = userSignal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined)
+    try {
+      const res = await fetch(path, {
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...(extraHeaders || {}) },
+        ...(signal ? { signal } : {}),
+        ...rest,
+      })
+      let data = null
+      try { data = await res.json() } catch (_) { /* 忽略非 JSON 响应 */ }
+      return { ok: res.ok, status: res.status, data }
+    } catch (err) {
+      const isAbort = err?.name === 'AbortError' || err?.name === 'TimeoutError'
+      if (!_retried && !isAbort && !userSignal) {
+        await new Promise((r) => setTimeout(r, 400))
+        return apiFetch(path, { ...options, _retried: true })
+      }
+      throw err
+    }
   }
 
   async function loadAuthSession() {
@@ -827,12 +859,12 @@
     els.authSubmit.textContent = isReg ? '注册中…' : '登录中…'
     try {
       const endpoint = isReg ? '/api/register' : '/api/login'
-      const { ok, data } = await apiFetch(endpoint, {
+      const { ok, status, data } = await apiFetch(endpoint, {
         method: 'POST',
         body: JSON.stringify({ username, password }),
       })
       if (!ok || !data?.user) {
-        els.authError.textContent = data?.error || '操作失败，请稍后重试'
+        els.authError.textContent = data?.error || `请求失败（HTTP ${status}），请稍后重试`
         els.authError.hidden = false
         return
       }
@@ -865,8 +897,19 @@
       renderAuthUI()
       renderTabs()
       renderAll()
-    } catch (_) {
-      els.authError.textContent = '网络异常，请稍后重试'
+    } catch (err) {
+      console.error('[auth]', err)
+      let msg = `网络异常（${err?.message || '连接中断'}），请确认访问 sport.1007.us.ci 后重试`
+      if (location.protocol === 'file:') {
+        msg = '当前为本地文件打开，请访问 https://sport.1007.us.ci 登录'
+      } else if (!navigator.onLine) {
+        msg = '当前处于离线状态（正在查看缓存页面），联网后再试'
+      } else if (location.hostname.endsWith('.workers.dev')) {
+        msg = 'workers.dev 在当前网络下连接失败，请改用 https://sport.1007.us.ci 登录'
+      } else if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        msg = '登录请求超时，请检查网络或代理后重试'
+      }
+      els.authError.textContent = msg
       els.authError.hidden = false
     } finally {
       els.authSubmit.disabled = false
@@ -1342,6 +1385,348 @@
     ).join('')}</span>`
   }
 
+  const SUMMARY_DETAIL_TAG = {
+    goal: '进球',
+    pen: '点球',
+    og: '乌龙',
+    red: '红牌',
+    yellow: '黄牌',
+  }
+
+  function normalizeScoreboardDetails(details) {
+    const out = []
+    for (const d of details || []) {
+      if (!d?.scoringPlay && !d?.redCard && !d?.yellowCard) continue
+      let kind = 'yellow'
+      if (d.ownGoal) kind = 'og'
+      else if (d.penaltyKick && d.scoringPlay) kind = 'pen'
+      else if (d.scoringPlay) kind = 'goal'
+      else if (d.redCard) kind = 'red'
+      const athlete = d.athletesInvolved?.[0]
+      out.push({
+        clock: d.clock?.displayValue || '',
+        sec: Number(d.clock?.value || 0),
+        teamId: String(d.team?.id || ''),
+        kind,
+        player: athlete?.displayName || athlete?.shortName || '',
+      })
+    }
+    return out.sort((a, b) => a.sec - b.sec)
+  }
+
+  function parseEspnSummary(raw) {
+    const headerComp = raw?.header?.competitions?.[0]
+    const competitors = headerComp?.competitors || []
+    const homeSide = competitors.find((x) => x.homeAway === 'home')
+    const awaySide = competitors.find((x) => x.homeAway === 'away')
+    const homeTeamId = String(homeSide?.id || homeSide?.team?.id || '')
+    const awayTeamId = String(awaySide?.id || awaySide?.team?.id || '')
+    const completed = Boolean(headerComp?.status?.type?.completed)
+
+    const events = []
+    for (const k of raw?.keyEvents || []) {
+      const typeSlug = String(k.type?.type || '').toLowerCase()
+      const typeText = String(k.type?.text || '')
+      const combined = `${typeSlug} ${typeText}`
+      const isCard = /card/i.test(combined)
+      const isMissedPen = /missed.*penal|penalty.*saved|penalty.*missed/i.test(combined)
+      if (!k.scoringPlay && !isCard && !isMissedPen) continue
+
+      let kind = null
+      let tag = ''
+      if (/own.?goal/i.test(combined)) {
+        kind = 'og'
+        tag = '乌龙'
+      } else if (/penal/i.test(combined) && k.scoringPlay) {
+        kind = 'pen'
+        tag = '点球'
+      } else if (isMissedPen) {
+        kind = 'pen-miss'
+        tag = '失点'
+      } else if (k.scoringPlay) {
+        kind = 'goal'
+        if (/header/i.test(combined)) tag = '头球'
+        else if (/volley/i.test(combined)) tag = '凌空'
+        else if (/free.?kick/i.test(combined)) tag = '任意球'
+        else tag = '进球'
+      } else if (/yellow.*red|second.*yellow/i.test(combined)) {
+        kind = 'yellow-red'
+        tag = '两黄变红'
+      } else if (/red/i.test(combined)) {
+        kind = 'red'
+        tag = '红牌'
+      } else if (/yellow/i.test(combined)) {
+        kind = 'yellow'
+        tag = '黄牌'
+      }
+      if (!kind) continue
+
+      const p0 = k.participants?.[0]?.athlete
+      const p1 = k.scoringPlay ? k.participants?.[1]?.athlete : null
+      const player = p0?.displayName || p0?.shortName || ''
+      const rawAssist = p1?.displayName || p1?.shortName || ''
+      const assist = rawAssist && rawAssist !== player ? rawAssist : ''
+      events.push({
+        clock: k.clock?.displayValue || '',
+        sec: Number(k.clock?.value || 0),
+        teamId: String(k.team?.id || ''),
+        kind,
+        tag,
+        player,
+        assist,
+      })
+    }
+
+    if (!events.length && headerComp?.details?.length) {
+      for (const d of normalizeScoreboardDetails(headerComp.details)) {
+        events.push({ ...d, tag: SUMMARY_DETAIL_TAG[d.kind] || '', assist: '' })
+      }
+    } else {
+      events.sort((a, b) => a.sec - b.sec)
+    }
+
+    const boxTeams = raw?.boxscore?.teams || []
+    const hBox = boxTeams.find((t) => String(t.team?.id || '') === homeTeamId) || boxTeams[0]
+    const aBox = boxTeams.find((t) => String(t.team?.id || '') === awayTeamId) || boxTeams[1]
+    const findStat = (box, names) => {
+      const row = (box?.statistics || []).find((s) => names.includes(s.name) || names.includes(s.label))
+      return row?.displayValue ?? null
+    }
+    const pairStat = (names) => {
+      const hv = findStat(hBox, names)
+      const av = findStat(aBox, names)
+      return hv != null && av != null ? [String(hv), String(av)] : null
+    }
+    const stats = {
+      possession: pairStat(['possessionPct', 'Possession']),
+      shots: pairStat(['totalShots', 'SHOTS']),
+      shotsOnTarget: pairStat(['shotsOnTarget', 'Shots on Target']),
+      corners: pairStat(['wonCorners', 'Corner Kicks']),
+      fouls: pairStat(['foulsCommitted', 'Fouls']),
+      yellows: pairStat(['yellowCards', 'Yellow Cards']),
+      reds: pairStat(['redCards', 'Red Cards']),
+    }
+
+    return { ok: true, source: 'espn', completed, homeTeamId, awayTeamId, events, stats }
+  }
+
+  function patchMatchCardDom(f) {
+    const card = els.fixtures?.querySelector(`.match[data-match-id="${CSS.escape(String(f.id))}"]`)
+    if (!card) return
+    const oldScorers = card.querySelector('.match-scorers')
+    const scorersHtml = renderMatchScorers(f)
+    if (oldScorers) {
+      if (scorersHtml) oldScorers.outerHTML = scorersHtml
+      else oldScorers.remove()
+    } else if (scorersHtml) {
+      const mainEl = card.querySelector('.match-main')
+      if (mainEl) mainEl.insertAdjacentHTML('afterend', scorersHtml)
+    }
+    if (state.expandedMatches.has(f.id)) {
+      const oldExtra = card.querySelector('.match-extra')
+      const newExtraHtml = renderMatchExtra(f)
+      if (oldExtra) oldExtra.outerHTML = newExtraHtml
+      else card.insertAdjacentHTML('beforeend', newExtraHtml)
+    }
+  }
+
+  async function loadMatchSummary(f) {
+    if (!f || !/^\d{4,12}$/.test(String(f.id))) return null
+    const cached = matchSummaryCache.get(f.id)
+    if (cached && (f.status === 'post' || cached.completed)) return cached
+    if (matchSummaryPending.has(f.id)) return null
+
+    matchSummaryPending.add(f.id)
+    try {
+      const zhTask = ensurePlayerZh()
+      let summary = null
+      try {
+        const res = await fetch(
+          `/api/live/summary?league=${encodeURIComponent(f.league)}&event=${encodeURIComponent(f.id)}`,
+          { signal: AbortSignal.timeout(8000) },
+        )
+        if (res.ok) {
+          const data = await res.json()
+          if (data?.ok) summary = data
+        }
+      } catch (_) { /* 继续浏览器直连兜底 */ }
+
+      if (!summary) {
+        const res2 = await fetch(
+          `${ESPN_SITE}/${encodeURIComponent(f.league)}/summary?event=${encodeURIComponent(f.id)}`,
+          { signal: AbortSignal.timeout(9000) },
+        )
+        if (res2.ok) {
+          summary = parseEspnSummary(await res2.json())
+        }
+      }
+
+      await zhTask
+      if (summary) {
+        matchSummaryCache.set(f.id, summary)
+        if (Array.isArray(summary.events) && summary.events.length) {
+          f.events = summary.events
+        }
+      } else if (!matchSummaryCache.has(f.id)) {
+        matchSummaryCache.set(f.id, { ok: false, events: f.events || [], stats: null })
+      }
+      return summary
+    } catch (_) {
+      return null
+    } finally {
+      matchSummaryPending.delete(f.id)
+      patchMatchCardDom(f)
+    }
+  }
+
+  function renderMatchScorers(f) {
+    if (f.status !== 'post' && f.status !== 'in') return ''
+    const rawList = matchSummaryCache.get(f.id)?.events || f.events || []
+    const keyItems = rawList.filter((ev) => ['goal', 'pen', 'og', 'red', 'yellow-red'].includes(ev.kind))
+    if (!keyItems.length) return ''
+
+    const hId = String(f.home?.id || '')
+    const aId = String(f.away?.id || '')
+    const formatSide = (items) => {
+      if (!items.length) return ''
+      const goalMap = new Map()
+      const reds = []
+      for (const ev of items) {
+        const name = zhByEnName(ev.player) || '未知球员'
+        if (ev.kind === 'red' || ev.kind === 'yellow-red') {
+          reds.push(`<span class="scorer-item is-red" title="${esc(ev.player || '')} (${ev.kind === 'yellow-red' ? '两黄变红' : '红牌'})"><span class="card-icon ${ev.kind}"></span>${esc(name)} ${esc(ev.clock)}</span>`)
+        } else {
+          const k = `${name}__${ev.kind}`
+          const clk = ev.clock || ''
+          const suffix = ev.kind === 'pen' ? '(点)' : ev.kind === 'og' ? '(乌)' : ''
+          if (!goalMap.has(k)) goalMap.set(k, { name, raw: ev.player || '', suffix, clocks: [] })
+          if (clk) goalMap.get(k).clocks.push(clk)
+        }
+      }
+      const goals = [...goalMap.values()].map((g) => {
+        const times = g.clocks.length ? ` ${g.clocks.join(', ')}` : ''
+        return `<span class="scorer-item" title="${esc(g.raw)}">⚽ ${esc(g.name)}${g.suffix ? `<em class="scorer-tag">${g.suffix}</em>` : ''}${esc(times)}</span>`
+      })
+      return [...goals, ...reds].join('')
+    }
+
+    const homeHtml = formatSide(keyItems.filter((ev) => ev.teamId === hId))
+    const awayHtml = formatSide(keyItems.filter((ev) => ev.teamId === aId))
+    if (!homeHtml && !awayHtml) return ''
+
+    return `<div class="match-scorers">
+      <div class="scorers-side home">${homeHtml}</div>
+      <div class="scorers-mid" aria-hidden="true"></div>
+      <div class="scorers-side away">${awayHtml}</div>
+    </div>`
+  }
+
+  function renderEventTimeline(f, sumData) {
+    const events = sumData?.events || f.events || []
+    const isPending = matchSummaryPending.has(f.id)
+    if (!events.length && isPending) {
+      return '<div class="events-loading">⏳ 正在加载进球、红黄牌与技术统计…</div>'
+    }
+
+    const hId = String(sumData?.homeTeamId || f.home?.id || '')
+    const aId = String(sumData?.awayTeamId || f.away?.id || '')
+    let goals = 0
+    let yellows = 0
+    let reds = 0
+    for (const ev of events) {
+      if (ev.kind === 'goal' || ev.kind === 'pen' || ev.kind === 'og') goals++
+      else if (ev.kind === 'yellow') yellows++
+      else if (ev.kind === 'red' || ev.kind === 'yellow-red') reds++
+    }
+
+    const renderIcon = (kind) => {
+      if (kind === 'yellow') return '<span class="card-icon yellow" title="黄牌"></span>'
+      if (kind === 'red') return '<span class="card-icon red" title="红牌"></span>'
+      if (kind === 'yellow-red') return '<span class="card-icon yellow-red" title="两黄变红"></span>'
+      if (kind === 'pen-miss') return '<span class="ev-ico miss" title="失点">❌</span>'
+      return '<span class="ev-ico goal" title="进球">⚽</span>'
+    }
+
+    const renderEventChip = (ev) => {
+      const playerName = zhByEnName(ev.player) || '未知球员'
+      const assistName = ev.assist ? zhByEnName(ev.assist) : ''
+      const showTag = ev.tag && ev.tag !== '黄牌' && ev.tag !== '红牌' && ev.tag !== '进球'
+      return `<div class="ev-chip is-${esc(ev.kind)}">
+        ${renderIcon(ev.kind)}
+        <div class="ev-text">
+          <div class="ev-main-line">
+            <span class="ev-player" title="${esc(ev.player || '')}">${esc(playerName)}</span>
+            ${showTag ? `<span class="ev-tag">${esc(ev.tag)}</span>` : ''}
+          </div>
+          ${assistName ? `<div class="ev-assist" title="${esc(ev.assist || '')}">助攻：${esc(assistName)}</div>` : ''}
+        </div>
+      </div>`
+    }
+
+    const rowsHtml = events.length
+      ? `<div class="event-timeline">${events.map((ev) => {
+          const isHome = ev.teamId === hId || (ev.teamId !== aId && !aId)
+          const chip = renderEventChip(ev)
+          return `<div class="ev-row">
+            <div class="ev-side home">${isHome ? chip : ''}</div>
+            <div class="ev-min">${esc(ev.clock || '·')}</div>
+            <div class="ev-side away">${!isHome ? chip : ''}</div>
+          </div>`
+        }).join('')}</div>`
+      : '<div class="events-empty">本场暂无进球或红黄牌记录</div>'
+
+    return `<div class="events-block">
+      <div class="events-head">
+        <span class="events-title">关键事件</span>
+        <div class="events-counters">
+          ${goals ? `<span class="ev-cnt">⚽ ${goals}</span>` : ''}
+          ${yellows ? `<span class="ev-cnt">🟨 ${yellows}</span>` : ''}
+          ${reds ? `<span class="ev-cnt">🟥 ${reds}</span>` : ''}
+        </div>
+      </div>
+      ${rowsHtml}
+    </div>`
+  }
+
+  function renderMatchStats(stats) {
+    if (!stats) return ''
+    const defs = [
+      { key: 'possession', label: '控球率', pct: true },
+      { key: 'shots', label: '射门' },
+      { key: 'shotsOnTarget', label: '射正' },
+      { key: 'corners', label: '角球' },
+      { key: 'fouls', label: '犯规' },
+    ]
+    const rows = defs.map((d) => {
+      const pair = stats[d.key]
+      if (!pair) return ''
+      const hRaw = pair[0]
+      const aRaw = pair[1]
+      const hNum = parseFloat(hRaw) || 0
+      const aNum = parseFloat(aRaw) || 0
+      const sum = hNum + aNum
+      const hPct = sum > 0 ? Math.round((hNum / sum) * 100) : 50
+      const aPct = 100 - hPct
+      return `<div class="mstat-row">
+        <div class="mstat-nums">
+          <span class="mstat-val ${hNum > aNum ? 'lead' : ''}">${esc(hRaw)}${d.pct && !String(hRaw).includes('%') ? '%' : ''}</span>
+          <span class="mstat-label">${esc(d.label)}</span>
+          <span class="mstat-val ${aNum > hNum ? 'lead' : ''}">${esc(aRaw)}${d.pct && !String(aRaw).includes('%') ? '%' : ''}</span>
+        </div>
+        <div class="mstat-bar">
+          <div class="mstat-bar-home" style="width:${hPct}%"></div>
+          <div class="mstat-bar-away" style="width:${aPct}%"></div>
+        </div>
+      </div>`
+    }).filter(Boolean)
+
+    if (!rows.length) return ''
+    return `<div class="match-stats-box">
+      <div class="events-title" style="margin-bottom:8px">关键技术统计</div>
+      ${rows.join('')}
+    </div>`
+  }
+
   function renderMatchExtra(f) {
     const hSt = idx.standings.get(`${f.league}:${f.home.id}`)
     const aSt = idx.standings.get(`${f.league}:${f.away.id}`)
@@ -1371,7 +1756,14 @@
       ? h2h.map((x) => `<span>${dateInTz(x.ko, state.tz)} ${esc(x.home.name)} <strong>${x.home.score}:${x.away.score}</strong> ${esc(x.away.name)}</span>`).join(' · ')
       : '本赛季暂无已完赛交锋'
 
+    const isPostOrLive = f.status === 'post' || f.status === 'in'
+    const sumData = isPostOrLive ? (matchSummaryCache.get(f.id) || null) : null
+    const eventsSection = isPostOrLive ? renderEventTimeline(f, sumData) : ''
+    const statsSection = isPostOrLive ? renderMatchStats(sumData?.stats) : ''
+
     return `<div class="match-extra">
+      ${eventsSection}
+      ${statsSection}
       <div class="match-extra-grid">
         ${teamCard(f.home, hSt, hForm)}
         ${teamCard(f.away, aSt, aForm)}
@@ -1416,6 +1808,10 @@
     const expanded = state.expandedMatches.has(f.id)
     const homeFav = isFav(f.league, f.home.id)
     const awayFav = isFav(f.league, f.away.id)
+    const scorersStrip = renderMatchScorers(f)
+    const expandLabel = (isDone || isLive)
+      ? (expanded ? '收起赛况 ▲' : '赛况与事件 ▾')
+      : (expanded ? '收起战绩 ▲' : '对比与交锋 ▾')
 
     return `<article class="match" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--match-accent:${meta.color}">
       <div class="match-top">
@@ -1439,10 +1835,11 @@
           ${awayFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
         </div>
       </div>
+      ${scorersStrip}
       <div class="match-foot">
         <div class="match-foot-left">${chips}${twChip}${tvExtra}</div>
         <button type="button" class="match-expand-btn" data-expand="${esc(f.id)}" aria-expanded="${expanded}">
-          ${expanded ? '收起战绩 ▲' : '对比与交锋 ▾'}
+          ${expandLabel}
         </button>
       </div>
       ${expanded ? renderMatchExtra(f) : ''}
@@ -2321,6 +2718,7 @@
           ...(b.names || []),
           ...(b.media?.shortName ? [b.media.shortName] : []),
         ]))],
+        events: normalizeScoreboardDetails(c.details),
       }
     }).filter(Boolean)
   }
@@ -2399,6 +2797,25 @@
     })
   }
 
+  function collectLeagueDateTokens(leagueObj, baseTokens) {
+    const set = new Set(baseTokens)
+    const now = Date.now()
+    const minMs = now - 14 * 86400 * 1000
+    const overdueCutoff = now - 90 * 60 * 1000
+    const overdueDates = new Set()
+    for (const f of leagueObj?.fixtures || []) {
+      if (f.status === 'post' || !f.ko) continue
+      const koMs = new Date(f.ko).getTime()
+      if (koMs >= minMs && koMs <= overdueCutoff) {
+        overdueDates.add(f.ko.slice(0, 10).replace(/-/g, ''))
+      }
+    }
+    for (const d of [...overdueDates].sort().reverse()) {
+      set.add(d)
+    }
+    return [...set].slice(0, 5)
+  }
+
   async function tryLiveRefresh(manual = false) {
     if (!state.snapshot) return
     if (refreshController) refreshController.abort()
@@ -2413,7 +2830,7 @@
     const nextYmd = shiftDate(baseDate, 1).replace(/-/g, '')
     const dateTokens = state.view === 'day'
       ? (state.tz.startsWith('America/') ? `${ymd},${nextYmd}` : `${prevYmd},${ymd}`)
-      : `current,${ymd}`
+      : `current,${ymd},${prevYmd}`
 
     const targetLeagues = (state.league === 'all' || state.league === 'fav')
       ? state.snapshot.leagues
@@ -2427,11 +2844,13 @@
       }
 
       const singleLeague = state.league !== 'all' && state.league !== 'fav' ? getLeague() : null
-      const tokenList = dateTokens.split(',').filter(Boolean)
+      const baseTokenList = dateTokens.split(',').filter(Boolean)
       const [sbResults, stResult] = await Promise.all([
         Promise.allSettled(
           targetLeagues.map(async (l) => {
-            const workerData = await fetchJson(`/api/live/scoreboard?league=${encodeURIComponent(l.code)}&dates=${encodeURIComponent(dateTokens)}`).catch(() => null)
+            const leagueTokens = collectLeagueDateTokens(l, baseTokenList)
+            const leagueDatesParam = leagueTokens.join(',')
+            const workerData = await fetchJson(`/api/live/scoreboard?league=${encodeURIComponent(l.code)}&dates=${encodeURIComponent(leagueDatesParam)}`).catch(() => null)
             // 若 Worker 命中实时上游（非降级），直接使用
             if (workerData?.ok && !workerData.degraded) {
               return { league: l, data: workerData }
@@ -2439,7 +2858,7 @@
             // 若边缘节点被 ESPN 限制或已降级到 OpenFootball，优先在浏览器端尝试直连 ESPN CORS
             try {
               const payloads = await Promise.all(
-                tokenList.map((tok) => fetchJson(tok === 'current' ? `${ESPN_SITE}/${l.code}/scoreboard` : `${ESPN_SITE}/${l.code}/scoreboard?dates=${tok}`)),
+                leagueTokens.map((tok) => fetchJson(tok === 'current' ? `${ESPN_SITE}/${l.code}/scoreboard` : `${ESPN_SITE}/${l.code}/scoreboard?dates=${tok}`)),
               )
               const evMap = new Map()
               for (const p of payloads) {
@@ -2497,9 +2916,13 @@
               away: { ...existing.away, score: ev.away.score ?? existing.away.score, win: ev.away.win ?? existing.away.win },
               status: ev.status || existing.status,
               statusText: ev.statusText || existing.statusText,
+              events: ev.events?.length ? ev.events : existing.events,
             })
           } else {
-            byId.set(ev.id, ev)
+            byId.set(ev.id, {
+              ...ev,
+              events: ev.events?.length ? ev.events : existing?.events,
+            })
           }
           updatedCount++
         }
@@ -2938,11 +3361,17 @@
         const card = expBtn.closest('.match')
         const fixture = card ? findFixtureById(id) : null
         if (card && fixture) {
+          const isPostOrLive = fixture.status === 'post' || fixture.status === 'in'
           expBtn.setAttribute('aria-expanded', String(willExpand))
-          expBtn.textContent = willExpand ? '收起战绩 ▲' : '对比与交锋 ▾'
+          expBtn.textContent = isPostOrLive
+            ? (willExpand ? '收起赛况 ▲' : '赛况与事件 ▾')
+            : (willExpand ? '收起战绩 ▲' : '对比与交锋 ▾')
           const oldExtra = card.querySelector('.match-extra')
           if (oldExtra) oldExtra.remove()
           if (willExpand) {
+            if (isPostOrLive && /^\d{4,12}$/.test(String(fixture.id))) {
+              loadMatchSummary(fixture)
+            }
             card.insertAdjacentHTML('beforeend', renderMatchExtra(fixture))
           }
         } else {

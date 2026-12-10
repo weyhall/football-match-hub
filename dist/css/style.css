@@ -554,6 +554,125 @@ html[data-theme="dark"] .platform-chip.euus { background: rgba(139, 92, 246, .20
   animation: expandIn .18s cubic-bezier(.22, 1, .36, 1);
 }
 @keyframes expandIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+
+/* 赛程卡内联进球与红牌条 */
+.match-scorers {
+  display: grid; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr);
+  align-items: start; gap: 6px;
+  margin-top: 8px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, var(--line) 80%, transparent);
+  font-size: 11.5px; color: var(--ink-2); line-height: 1.5;
+}
+.scorers-side { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.scorers-side.home { justify-content: flex-end; text-align: right; }
+.scorers-side.away { justify-content: flex-start; text-align: left; }
+.scorer-item {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-variant-numeric: tabular-nums; max-width: 100%;
+}
+.scorer-item.is-red { color: var(--loss); font-weight: 600; }
+.scorer-tag { font-style: normal; font-size: 10px; color: var(--ink-3); margin-left: 1px; }
+
+/* 红黄牌 CSS 小图标 */
+.card-icon {
+  display: inline-block; width: 9px; height: 12px; border-radius: 2px; flex: none;
+  position: relative;
+}
+.card-icon.yellow { background: #facc15; border: 1px solid #ca8a04; box-shadow: 0 1px 2px rgba(202, 138, 4, .25); }
+.card-icon.red { background: #ef4444; border: 1px solid #b91c1c; box-shadow: 0 1px 2px rgba(185, 28, 28, .28); }
+.card-icon.yellow-red {
+  width: 13px; height: 13px; background: transparent; border: 0;
+}
+.card-icon.yellow-red::before,
+.card-icon.yellow-red::after {
+  content: ""; position: absolute; width: 8px; height: 11px; border-radius: 2px;
+}
+.card-icon.yellow-red::before { left: 0; top: 1px; background: #facc15; border: 1px solid #ca8a04; }
+.card-icon.yellow-red::after { right: 0; top: 0; background: #ef4444; border: 1px solid #b91c1c; }
+
+/* 关键事件时间线 */
+.events-loading, .events-empty {
+  padding: 12px 10px; text-align: center; font-size: 12px; color: var(--ink-3);
+  background: var(--card); border: 1px solid var(--line); border-radius: 9px; margin-bottom: 10px;
+}
+.events-block {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; margin-bottom: 10px;
+}
+.events-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 10px; padding-bottom: 7px; border-bottom: 1px solid var(--line);
+}
+.events-title { font-size: 12px; font-weight: 700; color: var(--ink); letter-spacing: .3px; }
+.events-counters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ev-cnt {
+  font-size: 11px; font-weight: 600; color: var(--ink-2);
+  background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 999px; padding: 1px 8px; font-variant-numeric: tabular-nums;
+}
+.event-timeline { position: relative; display: flex; flex-direction: column; gap: 7px; }
+.event-timeline::before {
+  content: ""; position: absolute; top: 4px; bottom: 4px; left: 50%;
+  width: 1px; background: var(--line); transform: translateX(-50%); pointer-events: none;
+}
+.ev-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
+  align-items: center; gap: 8px; position: relative; z-index: 1;
+}
+.ev-min {
+  justify-self: center; min-width: 36px; height: 22px; padding: 0 6px;
+  border-radius: 999px; background: var(--surface-3); border: 1px solid var(--line);
+  color: var(--ink); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.ev-side { display: flex; min-width: 0; }
+.ev-side.home { justify-content: flex-end; text-align: right; }
+.ev-side.away { justify-content: flex-start; text-align: left; }
+.ev-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 4px 8px; border-radius: 8px; background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.ev-side.home .ev-chip { flex-direction: row-reverse; }
+.ev-chip.is-goal, .ev-chip.is-pen, .ev-chip.is-og {
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+}
+.ev-chip.is-red, .ev-chip.is-yellow-red {
+  background: var(--loss-soft);
+  border-color: color-mix(in srgb, var(--loss) 32%, transparent);
+}
+.ev-ico { font-size: 12px; line-height: 1; flex: none; }
+.ev-text { min-width: 0; }
+.ev-main-line { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.ev-side.home .ev-main-line { justify-content: flex-end; }
+.ev-player { font-size: 12px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.ev-tag {
+  font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px;
+  background: var(--surface-3); color: var(--ink-2); white-space: nowrap;
+}
+.ev-assist { font-size: 10.5px; color: var(--ink-3); margin-top: 1px; }
+
+/* 关键技术统计双边进度条 */
+.match-stats-box {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; margin-bottom: 10px;
+}
+.mstat-row { margin-bottom: 8px; }
+.mstat-row:last-child { margin-bottom: 0; }
+.mstat-nums {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11.5px; margin-bottom: 4px; font-variant-numeric: tabular-nums;
+}
+.mstat-val { font-weight: 600; color: var(--ink-2); min-width: 34px; }
+.mstat-val:last-child { text-align: right; }
+.mstat-val.lead { color: var(--ink); font-weight: 800; }
+.mstat-label { font-size: 11px; color: var(--ink-3); }
+.mstat-bar {
+  display: flex; gap: 2px; height: 5px; border-radius: 999px; overflow: hidden;
+  background: var(--surface-3);
+}
+.mstat-bar-home { background: var(--match-accent, var(--accent)); border-radius: 999px 0 0 999px; transition: width .25s ease; }
+.mstat-bar-away { background: color-mix(in srgb, var(--ink-3) 45%, transparent); border-radius: 0 999px 999px 0; transition: width .25s ease; }
 .match-extra-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 640px) { .match-extra-grid { grid-template-columns: 1fr; } }
 .extra-team-card {
@@ -1233,6 +1352,12 @@ html[data-theme="dark"] .player-pos[data-pos="F"] { color: #fca5a5; background: 
   .team-name-btn { font-size: 12.5px; }
   .score-box { min-width: 60px; font-size: 14.5px; padding: 4px 8px; letter-spacing: 1px; }
   .score-box.pending { font-size: 12px; }
+  .match-scorers { grid-template-columns: minmax(0, 1fr) 12px minmax(0, 1fr); font-size: 11px; gap: 4px; }
+  .ev-row { grid-template-columns: minmax(0, 1fr) 38px minmax(0, 1fr); gap: 5px; }
+  .ev-min { min-width: 32px; height: 20px; font-size: 10px; padding: 0 4px; }
+  .ev-chip { padding: 3px 6px; gap: 4px; }
+  .ev-player { font-size: 11px; }
+  .ev-assist { font-size: 10px; }
   .match-foot { gap: 6px; }
   .tv-pill { font-size: 10.5px; padding: 3px 7px; }
   .col-form { display: none; }
