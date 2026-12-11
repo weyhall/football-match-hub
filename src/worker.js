@@ -1412,6 +1412,61 @@ async function routeApi(request, env, url) {
 
     return json({ ok: true, target, chat: chat || 'default', telegram: body, current: current?.result || null })
   }
+  /* 诊断 + 自愈：查 webhook 注册情况；带 fix=1 时把 webhook 重置为当前 secret
+     GET /api/tg/diag?s=<TG_SECRET>&chat=<chatId>&fix=1
+     常见故障：TG_SECRET 轮换后忘了重设 webhook，Telegram 仍用旧 s 打过来 → Worker 返回 404
+     → 用户点按钮「没反应」（pending_update_count 会一直涨，last_error 显示 404）*/
+  if (url.pathname === '/api/tg/diag' && method === 'GET') {
+    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot token 未配置' }, 400)
+    const chatId = Number(url.searchParams.get('chat') || 0)
+    const fix = url.searchParams.get('fix') === '1'
+    const out = { steps: [] }
+
+    const call = async (method, payload, isGet) => {
+      const u = `${TG_API}/bot${env.TG_BOT_TOKEN}/${method}`
+      const res = await fetch(u, isGet ? undefined : {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload || {}),
+      })
+      const text = await res.text()
+      let body = null
+      try { body = JSON.parse(text) } catch { body = text.slice(0, 300) }
+      return { status: res.status, body }
+    }
+
+    out.steps.push({ name: 'getMe', ...(await call('getMe', null, true)) })
+    out.steps.push({ name: 'getWebhookInfo', ...(await call('getWebhookInfo', null, true)) })
+
+    if (fix) {
+      const hookUrl = `${url.origin}/api/tg/webhook?s=${env.TG_SECRET}`
+      out.steps.push({
+        name: 'setWebhook',
+        target: hookUrl.replace(env.TG_SECRET, '<secret>'),
+        ...(await call('setWebhook', {
+          url: hookUrl,
+          allowed_updates: ['message', 'callback_query'],
+          drop_pending_updates: true,
+        })),
+      })
+      out.steps.push({ name: 'getWebhookInfoAfter', ...(await call('getWebhookInfo', null, true)) })
+    }
+
+    if (chatId) {
+      out.steps.push({
+        name: 'sendMessage',
+        ...(await call('sendMessage', {
+          chat_id: chatId,
+          text: '🩺 *诊断消息*\n如果你能看到这条，说明消息通道正常。',
+          parse_mode: 'Markdown',
+          reply_markup: tgMenuKeyboard(),
+        })),
+      })
+      out.steps.push({ name: 'getChat', ...(await call('getChat', { chat_id: chatId })) })
+    }
+    return json({ ok: true, ...out })
+  }
   if (url.pathname === '/api/admin/push-snapshot' && method === 'POST') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     if (!env.DATA_R2) return json({ ok: false, error: 'R2 未绑定' }, 400)
@@ -1635,12 +1690,18 @@ async function tgSend(token, chatId, text, extra = {}) {
 
 async function tgAnswer(token, cbId) {
   try {
-    await fetch(`${TG_API}/bot${token}/answerCallbackQuery`, {
+    const res = await fetch(`${TG_API}/bot${token}/answerCallbackQuery`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ callback_query_id: cbId }),
     })
-  } catch { /* 忽略：answer 失败不影响主流程 */ }
+    // 之前这里静默吞掉失败：cbId 非法时 Telegram 返回 400，按钮会一直转圈
+    if (!res.ok) console.error('[tg] answerCallbackQuery failed', res.status, (await res.text().catch(() => '')).slice(0, 160))
+    return res.ok
+  } catch (err) {
+    console.error('[tg] answerCallbackQuery error:', err?.message)
+    return false
+  }
 }
 
 /* 旧版底部常驻键盘（ReplyKeyboard）已废弃，改用消息内联键盘 tgMenuKeyboard()。
