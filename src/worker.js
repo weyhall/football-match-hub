@@ -1470,33 +1470,19 @@ async function tgAnswer(token, cbId) {
   } catch { /* 忽略：answer 失败不影响主流程 */ }
 }
 
-/* 底部常驻键盘（ReplyKeyboard）——真正出现在输入框下方的菜单栏 */
-function tgReplyKeyboard() {
-  return {
-    keyboard: [
-      [{ text: '⚽ 我的关注' }, { text: '📅 今日赛程' }],
-      [{ text: '🏆 关注赛果' }, { text: '📡 实时比分' }],
-      [{ text: '🔔 提醒' }, { text: '🧪 测试推送' }],
-      [{ text: '❌ 解绑' }],
-    ],
-    resize_keyboard: true,
-    is_persistent: true, // 常驻显示，不随消息消失
-    input_field_placeholder: '点下方按钮，或输入 /help',
-  }
-}
-
-/* 主菜单按钮：常驻输入框左侧（桌面端输入框下方左下角） */
-async function tgSetMenuButton(token, chatId) {
+/* 旧版底部常驻键盘（ReplyKeyboard）已废弃，改用消息内联键盘 tgMenuKeyboard()。
+   注意：is_persistent 的回复键盘只「停止发送」是不会消失的，用户客户端会一直留着，
+   必须显式发一条 remove_keyboard 才能真正收起来。每个 chat 只需清理一次。 */
+async function tgDropLegacyKeyboard(env, chatId) {
+  const flag = `tg:kbd:dropped:${chatId}`
   try {
-    await fetch(`${TG_API}/bot${token}/setChatMenuButton`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        menu_button: { text: '⚽ 菜单', keyboard: tgMenuKeyboard() },
-      }),
-    })
-  } catch { /* 忽略：设置失败不影响主流程 */ }
+    if (await env.USERS_KV.get(flag)) return false
+    await env.USERS_KV.put(flag, '1')
+  } catch { return false }
+  await tgSend(env.TG_BOT_TOKEN, chatId, '📋 底部固定菜单已收起，功能按钮改挂在每条消息下方 👇', {
+    reply_markup: { remove_keyboard: true },
+  })
+  return true
 }
 
 function tgBeijingFmt(ms) {
@@ -1736,17 +1722,27 @@ async function tgHandleCallback(env, cb) {
   if (!chatId) return false
   await tgAnswer(env.TG_BOT_TOKEN, cb.id)
   const data = String(cb?.data || '')
+  // 顺手收掉老客户端的常驻键盘（只发 remove_keyboard，不打扰用户）
+  try {
+    const flag = `tg:kbd:dropped:${chatId}`
+    if (!(await env.USERS_KV.get(flag))) {
+      await env.USERS_KV.put(flag, '1')
+      await tgSend(env.TG_BOT_TOKEN, chatId, '📋 底部固定菜单已收起，功能按钮挂在下方消息里 👇', {
+        reply_markup: { remove_keyboard: true },
+      })
+    }
+  } catch { /* 忽略 */ }
   if (data === 'menu:favs') {
     const r = await tgFavsText(env, chatId)
-    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgReplyKeyboard() } : undefined)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
   }
   if (data === 'menu:today') {
     const r = await tgTodayText(env, chatId)
-    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgReplyKeyboard() } : undefined)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
   }
   if (data === 'menu:results') {
     const r = await tgResultsText(env, chatId)
-    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgReplyKeyboard() } : undefined)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
   }
   if (data === 'menu:live') {
     const key = `tg:liveoff:${chatId}`
@@ -1765,17 +1761,17 @@ async function tgHandleCallback(env, cb) {
     const wasMuted = Boolean(await env.USERS_KV.get(muteKey))
     if (wasMuted) {
       await env.USERS_KV.delete(muteKey)
-      await tgSend(env.TG_BOT_TOKEN, chatId, '✅ *提醒已开启*\n关注球队的赛前/赛后推送将自动弹出通知。', { reply_markup: tgReplyKeyboard() })
+      await tgSend(env.TG_BOT_TOKEN, chatId, '✅ *提醒已开启*\n关注球队的赛前/赛后推送将自动弹出通知。', { reply_markup: tgMenuKeyboard() })
       // 顺带发一条测试提醒，验证通知会弹出
       await tgSend(env.TG_BOT_TOKEN, chatId, '🔔 *测试提醒*\n\n收到这条消息并弹出通知，就说明提醒功能正常！')
     } else {
       await env.USERS_KV.put(muteKey, '1')
-      await tgSend(env.TG_BOT_TOKEN, chatId, '🔇 *提醒已关闭*\n关注球队的赛前/赛后推送已暂停，不再弹出通知。\n需要时点击本按钮重新开启。', { reply_markup: tgReplyKeyboard() })
+      await tgSend(env.TG_BOT_TOKEN, chatId, '🔇 *提醒已关闭*\n关注球队的赛前/赛后推送已暂停，不再弹出通知。\n需要时点击本按钮重新开启。', { reply_markup: tgMenuKeyboard() })
     }
     return true
   }
   if (data === 'menu:test') {
-    return tgSend(env.TG_BOT_TOKEN, chatId, '🧪 *测试推送*\n\n这是一条测试消息——收到它说明推送链路正常工作！\n\n• 赛前 60 分钟提醒：关注球队开赛时推送\n• 赛后战报：完场后推送比分与关键片段', { reply_markup: tgReplyKeyboard() })
+    return tgSend(env.TG_BOT_TOKEN, chatId, '🧪 *测试推送*\n\n这是一条测试消息——收到它说明推送链路正常工作！\n\n• 赛前 60 分钟提醒：关注球队开赛时推送\n• 赛后战报：完场后推送比分与关键片段', { reply_markup: tgMenuKeyboard() })
   }
   if (data === 'menu:unbind') {
     await env.USERS_KV.delete(`tg:chat:${chatId}`)
@@ -1800,9 +1796,11 @@ async function tgHandleWebhook(request, env, url) {
   if (!msg?.text) return json({ ok: true, ignored: true })
   const chatId = msg.chat?.id
   const text = String(msg.text).trim()
-  const kb = tgReplyKeyboard()
+  const kb = tgMenuKeyboard()
+  // 老用户客户端上可能还留着常驻键盘，首次进来时收起来
+  await tgDropLegacyKeyboard(env, chatId)
 
-  // 底部键盘按钮文字 → 映射到对应动作（无需 callback）
+  // 兼容老用户已留在屏幕上的底部键盘按钮（键盘已废弃，但旧按钮文字仍可点）
   const replyMap = {
     '⚽ 我的关注': 'menu:favs',
     '📅 今日赛程': 'menu:today',
