@@ -1465,8 +1465,9 @@ function tgReplyKeyboard() {
   return {
     keyboard: [
       [{ text: '⚽ 我的关注' }, { text: '📅 今日赛程' }],
-      [{ text: '🏆 关注赛果' }, { text: '🔔 提醒' }],
-      [{ text: '🧪 测试推送' }, { text: '❌ 解绑' }],
+      [{ text: '🏆 关注赛果' }, { text: '📡 实时比分' }],
+      [{ text: '🔔 提醒' }, { text: '🧪 测试推送' }],
+      [{ text: '❌ 解绑' }],
     ],
     resize_keyboard: true,
     is_persistent: true, // 常驻显示，不随消息消失
@@ -1533,9 +1534,10 @@ function tgMenuKeyboard() {
       ],
       [
         { text: '🏆 关注赛果', callback_data: 'menu:results' },
-        { text: '🔔 提醒', callback_data: 'menu:notify' },
+        { text: '📡 实时比分', callback_data: 'menu:live' },
       ],
       [
+        { text: '🔔 提醒', callback_data: 'menu:notify' },
         { text: '🧪 测试推送', callback_data: 'menu:test' },
       ],
       [
@@ -1736,6 +1738,18 @@ async function tgHandleCallback(env, cb) {
     const r = await tgResultsText(env, chatId)
     return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgReplyKeyboard() } : undefined)
   }
+  if (data === 'menu:live') {
+    const key = `tg:liveoff:${chatId}`
+    const wasOff = Boolean(await env.USERS_KV.get(key))
+    if (wasOff) {
+      await env.USERS_KV.delete(key)
+      await tgSend(env.TG_BOT_TOKEN, chatId, '📡 *实时比分已开启*\n关注球队比赛进行中，每当比分变化（进球）就推送一条，含当前分钟与领先情况。', { reply_markup: tgMenuKeyboard() })
+    } else {
+      await env.USERS_KV.put(key, '1')
+      await tgSend(env.TG_BOT_TOKEN, chatId, '📴 *实时比分已关闭*\n比赛进行中不再推送比分变化。\n赛前提醒与赛后战报不受影响。\n需要时再点本按钮开启。', { reply_markup: tgMenuKeyboard() })
+    }
+    return true
+  }
   if (data === 'menu:notify') {
     const muteKey = `tg:mute:${chatId}`
     const wasMuted = Boolean(await env.USERS_KV.get(muteKey))
@@ -1783,6 +1797,7 @@ async function tgHandleWebhook(request, env, url) {
     '⚽ 我的关注': 'menu:favs',
     '📅 今日赛程': 'menu:today',
     '🏆 关注赛果': 'menu:results',
+    '📡 实时比分': 'menu:live',
     '🔔 提醒': 'menu:notify',
     '🧪 测试推送': 'menu:test',
     '❌ 解绑': 'menu:unbind',
@@ -1897,6 +1912,34 @@ async function tgRunTick(env) {
     return tgSend(env.TG_BOT_TOKEN, chatId, text) ? (pushedCount++, true) : false
   }
 
+  /* 实时比分：比赛进行中，比分变化才推（进球/即时比分） */
+  const pushLive = async (chatId, lg, f, favTeam) => {
+    const hs = f.home.score
+    const as = f.away.score
+    if (hs == null || as == null) return false
+    const sig = `${hs}-${as}`
+    const key = `tg:live:${f.id}`
+    let prev = null
+    try { prev = JSON.parse((await env.USERS_KV.get(key)) || 'null') } catch { /* ignore */ }
+    // 比分没变 → 不推（避免刷屏）
+    if (prev?.sig === sig) return false
+    await env.USERS_KV.put(key, JSON.stringify({ sig, at: Date.now() }), { expirationTtl: 6 * 3600 })
+    // 首次进入且 0:0 不推，避免开场即打扰
+    if (!prev && hs === 0 && as === 0) return false
+
+    const clock = f.clock ? `${f.clock} ` : ''
+    const statusTxt = /half|HT/i.test(f.statusText || '') ? '中场休息' : '进行中'
+    const opponent = sideName(f, favTeam)
+    const lead = hs === as ? '比分持平' : (hs > as ? `${f.home.name} 领先` : `${f.away.name} 领先`)
+    const text = [
+      `🔴 *${lg.name}* · ${statusTxt} ${clock}`.trim(),
+      `**${f.home.name} ${hs} : ${as} ${f.away.name}**`,
+      `${lead}｜关注：${favTeam.name}（对手 ${opponent}）`,
+      `👉 [看直播/详情](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
+    ].join('\n')
+    return tgSend(env.TG_BOT_TOKEN, chatId, text) ? (pushedCount++, true) : false
+  }
+
   for (const { chatId, userKey } of chats) {
     // 用户在菜单里关闭了提醒 → 跳过推送
     if (await env.USERS_KV.get(`tg:mute:${chatId}`)) continue
@@ -1917,6 +1960,10 @@ async function tgRunTick(env) {
         if (f.status === 'pre') {
           const ko = new Date(f.ko).getTime()
           if (ko - now > 0 && ko - now <= TG_PRE_LEAD_MS) await pushPre(chatId, lg, f, side)
+        } else if (f.status === 'in') {
+          // 进行中：比分变化即推（受 tg:live 开关控制）
+          const liveOff = await env.USERS_KV.get(`tg:liveoff:${chatId}`)
+          if (!liveOff) await pushLive(chatId, lg, f, side)
         } else if (f.status === 'post') {
           if (now - new Date(f.ko).getTime() <= TG_POST_WINDOW_MS) await pushPost(chatId, lg, f, side)
         }
