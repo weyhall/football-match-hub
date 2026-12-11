@@ -1606,13 +1606,19 @@ async function tgFavMatchList(env, chatId, limit = 3, perTeam = false) {
   const favIds = new Set()
   for (const k of user.favorites || []) favIds.add(String(k.split(':')[1]))
   const all = []
+  const nowMs = Date.now()
   for (const lg of snap.leagues) {
     for (const f of lg.fixtures || []) {
-      if (f.status !== 'post') continue
-      if (f.home.score == null || f.away.score == null) continue
       if (!favIds.has(String(f.home.id)) && !favIds.has(String(f.away.id))) continue
+      const koMs = new Date(f.ko).getTime()
+      // 只取真正完场的：status=post 且有比分
+      // 快照短暂过期时，已过开赛 3 小时且仍标 pre 的场次，用 null 比分占位提示「待更新」
+      let kind = null
+      if (f.status === 'post' && f.home.score != null && f.away.score != null) kind = 'done'
+      else if (f.status === 'pre' && koMs < nowMs - 3 * 3600 * 1000) kind = 'stale'
+      if (!kind) continue
       const homeFav = favIds.has(String(f.home.id))
-      all.push({ league: lg.name, leagueCode: f.league, id: f.id, homeFav, f })
+      all.push({ league: lg.name, leagueCode: f.league, id: f.id, homeFav, f, kind })
     }
   }
   all.sort((a, b) => new Date(b.f.ko).getTime() - new Date(a.f.ko).getTime())
@@ -1653,6 +1659,13 @@ async function tgResultsText(env, chatId, diag) {
   const lines = []
   for (const m of r.done) {
     const f = m.f
+    // 快照过期：已过开赛时间但比分未更新
+    if (m.kind === 'stale') {
+      const date = new Date(f.ko).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
+      lines.push(`**${date} · ${m.league}**\n${f.home.name} vs ${f.away.name}\n⏳ 比分更新中，稍后刷新即可`)
+      lines.push('')
+      continue
+    }
     const score = `${f.home.score} : ${f.away.score}`
     const date = new Date(f.ko).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
     lines.push(`**${date} · ${m.league}**\n${f.home.name} ${score} ${f.away.name}`)
