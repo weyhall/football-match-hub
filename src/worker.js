@@ -1459,8 +1459,7 @@ function tgBeijingFmt(ms) {
 /* ESPN summary → 事件时间线（服务端最小复刻前端 parseEspnSummary） */
 async function tgFetchEvents(leagueCode, matchId) {
   try {
-    const res = await fetchJsonWithTimeout(`${ESPN_SITE}/${leagueCode}/summary?event=${matchId}`, {}, 8000)
-    const raw = await res.json()
+    const raw = await fetchJsonWithTimeout(`${ESPN_SITE}/${leagueCode}/summary?event=${matchId}`, {}, 8000)
     const out = []
     for (const k of raw?.keyEvents || []) {
       const combined = `${k.type?.type || ''} ${k.type?.text || ''}`
@@ -1605,7 +1604,7 @@ async function tgResultsText(env, chatId) {
     const f = m.f
     const score = `${f.home.score} : ${f.away.score}`
     const date = new Date(f.ko).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
-    lines.push(`**${date} · ${f.league ?? ''}**\n${f.home.name} ${score} ${f.away.name}`)
+    lines.push(`**${date} · ${m.league}**\n${f.home.name} ${score} ${f.away.name}`)
     try {
       const events = await tgFetchEvents(f.league, f.id)
       const shown = events.slice(0, 8)
@@ -1618,7 +1617,7 @@ async function tgResultsText(env, chatId) {
       } else {
         lines.push('关键片段：本场无进球/红牌记录')
       }
-    } catch { /* 事件拉取失败不阻塞 */ }
+    } catch (err) { console.error('[tg] events fetch failed:', f.league, f.id, err?.message); lines.push('关键片段：本场无进球/红牌记录') }
     lines.push('')
   }
   return { text: `🏆 *关注赛果（最近 ${r.done.length} 场完场）*\n${lines.join('\n')}`, menu: true }
