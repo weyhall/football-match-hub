@@ -96,6 +96,52 @@ function randomHex(byteLength) {
   return toHex(buf)
 }
 
+/* ---------- Telegram Mini App initData 校验 ----------
+   initData 形如 user=%7B...%7D&auth_date=...&hash=...
+   校验算法（官方）：secret = HMAC_SHA256("WebAppData", bot_token)
+                    data_check_string = 所有字段按 key 排序后 "k=v" 用 \n 连接（去掉 hash）
+                    hash = HMAC_SHA256(secret, data_check_string)
+   注意 bot_token 是 HMAC 的 key、"WebAppData" 是消息，不是反过来。 */
+async function hmacSha256Raw(keyBytes, msgBytes) {
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, msgBytes))
+}
+
+async function verifyTgInitData(initData, botToken, maxAgeSec = 86400) {
+  if (typeof initData !== 'string' || !initData) return { ok: false, error: 'empty initData' }
+  if (!botToken) return { ok: false, error: 'bot token 未配置' }
+  const params = new URLSearchParams(initData)
+  const hash = params.get('hash') || ''
+  if (!hash) return { ok: false, error: 'missing hash' }
+  params.delete('hash')
+
+  const pairs = []
+  for (const [k, v] of params.entries()) pairs.push(`${k}=${v}`)
+  pairs.sort()
+  const dataCheckString = pairs.join('\n')
+
+  const enc = new TextEncoder()
+  const secret = await hmacSha256Raw(enc.encode('WebAppData'), enc.encode(botToken))
+  const expected = await hmacSha256Raw(secret, enc.encode(dataCheckString))
+  const expectedHex = toHex(expected)
+  // 定长比较，避免时序侧信道
+  if (expectedHex.length !== hash.length) return { ok: false, error: 'hash 长度不符' }
+  let diff = 0
+  for (let i = 0; i < expectedHex.length; i++) diff |= expectedHex.charCodeAt(i) ^ hash.charCodeAt(i)
+  if (diff !== 0) return { ok: false, error: 'hash 校验失败' }
+
+  // 防重放：auth_date 不能太久远
+  const authDate = Number(params.get('auth_date') || 0)
+  if (!authDate || Date.now() / 1000 - authDate > maxAgeSec) {
+    return { ok: false, error: 'initData 已过期' }
+  }
+
+  let user = null
+  try { user = JSON.parse(params.get('user') || 'null') } catch { /* ignore */ }
+  if (!user?.id) return { ok: false, error: 'initData 缺少 user' }
+  return { ok: true, user }
+}
+
 async function sha256Hex(str) {
   const data = new TextEncoder().encode(str)
   const digest = await crypto.subtle.digest('SHA-256', data)
@@ -181,6 +227,18 @@ async function createSession(env, user, isHttps) {
   await env.USERS_KV.put(
     `session:${tokenHash}`,
     JSON.stringify({ usernameLower: user.username.toLowerCase(), username: user.username }),
+    { expirationTtl: SESSION_TTL },
+  )
+  return makeSessionCookie(token, isHttps, SESSION_TTL)
+}
+
+/* Mini App 专用：账号 key 不一定是用户名的 lower，所以单独指定 */
+async function createSessionForKey(env, userKey, displayName, isHttps) {
+  const token = randomHex(32)
+  const tokenHash = await sha256Hex(token)
+  await env.USERS_KV.put(
+    `session:${tokenHash}`,
+    JSON.stringify({ usernameLower: userKey, username: displayName, via: 'telegram' }),
     { expirationTtl: SESSION_TTL },
   )
   return makeSessionCookie(token, isHttps, SESSION_TTL)
@@ -1202,6 +1260,82 @@ async function routeApi(request, env, url) {
     return json({ ok: true, summary })
   }
 
+  /* ---- Telegram Mini App ---- */
+  if (url.pathname === '/api/tg/init' && method === 'POST') {
+    const body = await readJsonBody(request)
+    if (!body?.initData) return json({ error: '缺少 initData' }, 400)
+    const v = await verifyTgInitData(body.initData, env.TG_BOT_TOKEN, 86400)
+    if (!v.ok) {
+      console.error('[tma] initData 校验失败:', v.error)
+      return json({ ok: false, error: 'Telegram 身份校验失败，请重新打开' }, 401)
+    }
+    const tgUser = v.user
+    const uid = String(tgUser.id)
+
+    // 身份映射：优先看这个 Telegram 用户之前是否已绑定过网站账号
+    let userKey = null
+    let displayName = ''
+    let isNew = false
+    try {
+      const link = JSON.parse((await env.USERS_KV.get(`tg:uid:${uid}`)) || 'null')
+      if (link?.userKey) userKey = link.userKey
+      const chat = JSON.parse((await env.USERS_KV.get(`tg:chat:${uid}`)) || 'null')
+      if (!userKey && chat?.userKey) userKey = chat.userKey
+    } catch { /* 脏数据忽略 */ }
+
+    if (userKey) {
+      // 已有账号：沿用它的显示名
+      try {
+        const u = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null')
+        displayName = u?.username || ''
+      } catch { /* ignore */ }
+    } else {
+      // 首次进入 Mini App：直接建一个以 Telegram 身份为锚的账号
+      isNew = true
+      userKey = `tg${uid}`
+      displayName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || tgUser.username || `用户${uid.slice(-4)}`
+      const exists = await env.USERS_KV.get(`user:${userKey}`)
+      if (!exists) {
+        await env.USERS_KV.put(`user:${userKey}`, JSON.stringify({
+          username: displayName,
+          via: 'telegram',
+          tgId: uid,
+          createdAt: new Date().toISOString(),
+          favorites: [],
+        }))
+      }
+      // 双向对齐：让机器人推送也能直接找到这个账号
+      await env.USERS_KV.put(`tg:uid:${uid}`, JSON.stringify({ userKey }))
+      await env.USERS_KV.put(`tg:chat:${uid}`, JSON.stringify({ userKey, boundAt: Date.now() }))
+    }
+
+    const cookie = await createSessionForKey(env, userKey, displayName || userKey, isHttps)
+    let favorites = []
+    try {
+      const u = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null')
+      favorites = Array.isArray(u?.favorites) ? u.favorites : []
+      if (!displayName) displayName = u?.username || userKey
+    } catch { /* ignore */ }
+
+    return json(
+      {
+        ok: true,
+        isNew,
+        user: {
+          username: displayName || userKey,
+          favorites,
+          telegram: {
+            id: uid,
+            username: tgUser.username || '',
+            firstName: tgUser.first_name || '',
+            photoUrl: tgUser.photo_url || '',
+          },
+        },
+      },
+      200,
+      { 'Set-Cookie': cookie },
+    )
+  }
   /* ---- Telegram 推送 ---- */
   if (url.pathname === '/api/tg/webhook' && method === 'POST') {
     return tgHandleWebhook(request, env, url)
@@ -1238,6 +1372,45 @@ async function routeApi(request, env, url) {
     if (!matches) return json({ ok: false, error: 'matches 必须是数组' }, 400)
     const r = await tgPushLiveBatch(env, matches)
     return json({ ok: true, ...r })
+  }
+  /* 一次性配置：把 bot 菜单按钮指向 Mini App（不暴露 bot token，用 Worker 自己的 secret 调）
+     GET /api/admin/setup-tma?s=<TG_SECRET>&url=<https 地址>            设置默认（所有用户）
+     GET /api/admin/setup-tma?s=<TG_SECRET>&url=...&chat=<chatId>       只设某个 chat */
+  if (url.pathname === '/api/admin/setup-tma' && method === 'GET') {
+    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot token 未配置' }, 400)
+    const target = url.searchParams.get('url') || 'https://sport.1007.us.ci/'
+    if (!/^https:\/\//.test(target)) return json({ ok: false, error: 'url 必须是 https' }, 400)
+    const chat = url.searchParams.get('chat')
+
+    const payload = {
+      menu_button: { type: 'web_app', text: '⚽ 打开球赛一站通', web_app: { url: target } },
+    }
+    if (chat) payload.chat_id = Number(chat)
+
+    let res
+    try {
+      res = await fetch(`${TG_API}/bot${env.TG_BOT_TOKEN}/setChatMenuButton`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+    } catch (err) {
+      return json({ ok: false, error: `请求 Telegram 失败: ${err?.message}` }, 502)
+    }
+    const body = await res.text()
+    if (!res.ok) return json({ ok: false, status: res.status, telegram: body.slice(0, 400) }, 400)
+
+    // 顺便回读确认
+    const verifyUrl = new URL(`${TG_API}/bot${env.TG_BOT_TOKEN}/getChatMenuButton`)
+    if (chat) verifyUrl.searchParams.set('chat_id', chat)
+    let current = null
+    try {
+      const vres = await fetch(verifyUrl.toString())
+      current = await vres.json()
+    } catch { /* ignore */ }
+
+    return json({ ok: true, target, chat: chat || 'default', telegram: body, current: current?.result || null })
   }
   if (url.pathname === '/api/admin/push-snapshot' && method === 'POST') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
@@ -1832,7 +2005,14 @@ async function tgHandleWebhook(request, env, url) {
     return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 已解绑，不再推送。', { reply_markup: { remove_keyboard: true } }) })
   }
   if (cmd === '/help' || cmd === '/start' || cmd === '/menu') {
-    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒（含直播台）\n• 赛后战报：比分 + 进球/红牌时间线\n• 点击下方菜单栏使用全部功能', { reply_markup: kb }) })
+    // 顶部加一个直接打开 Mini App 的 web_app 按钮（比底部内联键盘更适合移动端）
+    const openKb = {
+      inline_keyboard: [
+        [{ text: '⚽ 打开球赛一站通', web_app: { url: 'https://sport.1007.us.ci/' } }],
+        ...kb.inline_keyboard,
+      ],
+    }
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒（含直播台）\n• 赛后战报：比分 + 进球/红牌时间线\n• 点下面按钮直接打开完整站点（赛程/积分/直播/球队）', { reply_markup: openKb }) })
   }
   // 未知指令 → 回菜单，避免无反馈
   return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '收到～ 下方是功能菜单 👇', { reply_markup: kb }) })

@@ -3963,6 +3963,18 @@
     scheduleLivePoll()
     tryLiveRefresh(false)
 
+    // Telegram Mini App：initData 换会话后可能比 loadAuthSession 更晚完成，
+    // 收到就重新拉一次登录态并刷新头像/关注，避免显示成未登录。
+    window.addEventListener('fmh:tma-ready', async (ev) => {
+      try {
+        await loadAuthSession()
+        renderAuthUI()
+        renderAll()
+        updateBadge()
+      } catch (_) { /* 静默 */ }
+      if (window.FMH_TMA) window.FMH_TMA.haptic('light')
+    })
+
     // 注册 PWA Service Worker
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('/sw.js').catch(() => {})

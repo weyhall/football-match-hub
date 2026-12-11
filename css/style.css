@@ -3486,3 +3486,39 @@ html[data-theme="dark"] .hero-card { border-color: var(--hero-hairline); }
 }
 
 [hidden] { display: none !important; }
+
+/* ========== Telegram Mini App 适配 ==========
+   由 js/tma.js 在 <html> 上加 .tma 类后生效，普通浏览器完全不受影响。 */
+html.tma {
+  --tma-vh: 100vh;
+  --tma-safe-top: 0px;
+  --tma-safe-bottom: 0px;
+}
+
+html.tma body {
+  min-height: var(--tma-vh);
+  /* Telegram 客户端头部会盖住内容，按 contentSafeAreaInset 补顶部内边距 */
+  padding-top: var(--tma-safe-top);
+  padding-bottom: var(--tma-safe-bottom);
+  /* 关掉下拉刷新/回弹，贴近原生 App 手感 */
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 吸顶顶栏贴住 Telegram 内容区顶端，不要圆角 */
+html.tma .topbar {
+  top: 0;
+  border-radius: 0;
+}
+
+/* 底部悬浮 dock 让开 iPhone Home 指示条 */
+html.tma .dock {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+}
+
+/* 长按卡片不弹系统菜单，减少误触 */
+html.tma .fav-card-head,
+html.tma .fav-card-foot,
+html.tma .matchday-strip {
+  -webkit-touch-callout: none;
+}

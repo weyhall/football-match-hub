@@ -14,11 +14,14 @@ for (const d of ['', 'css', 'js', 'data', 'data/rosters', 'icons']) mkdirSync(jo
 
 const cssBuf = readFileSync(join(root, 'css/style.css'));
 const jsBuf = readFileSync(join(root, 'js/app.js'));
+const tmaBuf = readFileSync(join(root, 'js/tma.js'));
 const cssHash = hash8(cssBuf);
 const jsHash = hash8(jsBuf);
+const tmaHash = hash8(tmaBuf);
 
 writeFileSync(join(dist, 'css/style.css'), cssBuf);
 writeFileSync(join(dist, 'js/app.js'), jsBuf);
+writeFileSync(join(dist, 'js/tma.js'), tmaBuf);
 copyFileSync(join(root, 'data/snapshot.json'), join(dist, 'data/snapshot.json'));
 if (existsSync(join(root, 'data/snapshot-lite.json'))) {
   copyFileSync(join(root, 'data/snapshot-lite.json'), join(dist, 'data/snapshot-lite.json'));
@@ -49,6 +52,7 @@ let html = readFileSync(join(root, 'index.html'), 'utf8');
 // WorkBuddy 平台的访问统计脚本，部署到 CF 后无意义，且会引入额外第三方请求
 html = html.replace(/\s*<script[^>]*workbuddy-analytics[^>]*><\/script>/g, '');
 html = html.replace('href="css/style.css"', `href="css/style.css?v=${cssHash}"`);
+html = html.replace('src="js/tma.js"', `src="js/tma.js?v=${tmaHash}"`);
 html = html.replace('src="js/app.js"', `src="js/app.js?v=${jsHash}"`);
 writeFileSync(join(dist, 'index.html'), html, 'utf8');
 
@@ -83,5 +87,5 @@ const headers = `/*
 `;
 writeFileSync(join(dist, '_headers'), headers, 'utf8');
 
-console.log('dist ready:', `css?v=${cssHash}`, `js?v=${jsHash}`);
+console.log('dist ready:', `css?v=${cssHash}`, `js?v=${jsHash}`, `tma?v=${tmaHash}`);
 console.log('analytics tag removed:', !html.includes('workbuddy-analytics'));
