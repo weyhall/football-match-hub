@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+实时比分抓取 + 上报
+部署在 NAS，由 systemd timer 每分钟触发。
+抓 ESPN scoreboard（NAS 出口不被风控），把进行中/刚完赛的比赛 POST 给 Worker，
+推送逻辑统一在 Worker 侧，这里只负责取数据。
+
+并发抓取各联赛，避免串行累加耗时（7 个联赛串行约 23s，并发约 3-5s）。
+"""
+import json
+import os
+import sys
+import urllib.request
+import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone, timedelta
+
+ESPN = 'https://site.web.api.espn.com/apis/site/v2/sports/soccer'
+LEAGUES = ['eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1', 'uefa.champions', 'uefa.europa']
+PUSH_URL = os.environ.get('PUSH_URL', '')
+SECRET = os.environ.get('PUSH_SECRET', '')
+PROXY = os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy') or ''
+
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+# 完场推送时间窗：只上报开赛 4 小时内的完场比赛，避免把一堆历史场次推给用户
+FINISH_WINDOW_H = 4
+
+
+def get_json(url, timeout=10):
+    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'application/json'})
+    opener = urllib.request.build_opener()
+    if PROXY:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({'http': PROXY, 'https': PROXY})
+        )
+    with opener.open(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode('utf-8'))
+
+
+def parse_score(side):
+    """ESPN competitor.score 可能是 str 或 {value,displayValue}"""
+    s = side.get('score')
+    if isinstance(s, dict):
+        s = s.get('value', s.get('displayValue'))
+    if s is None or s == '':
+        return None
+    try:
+        return int(float(s))
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_ko(ev):
+    """比赛开赛时间 -> epoch 毫秒，解析不了返回 None"""
+    raw = ev.get('date')
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace('Z', '+00:00')).timestamp() * 1000
+    except (ValueError, AttributeError):
+        return None
+
+
+def fetch_league(lg):
+    """抓单个联赛，返回 (lg, data)，失败返回 (lg, None)"""
+    try:
+        return lg, get_json(f'{ESPN}/{lg}/scoreboard')
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+        print(f'  ! {lg} fetch failed: {e}', file=sys.stderr)
+    except json.JSONDecodeError as e:
+        print(f'  ! {lg} bad json: {e}', file=sys.stderr)
+    return lg, None
+
+
+def collect():
+    """并发抓取所有联赛，收集进行中（in）+ 刚完赛（post）的比赛"""
+    live, finished = [], []
+    now_ms = datetime.now(timezone.utc).timestamp() * 1000
+    cutoff = now_ms - FINISH_WINDOW_H * 3600 * 1000
+
+    with ThreadPoolExecutor(max_workers=min(8, len(LEAGUES))) as pool:
+        results = list(pool.map(fetch_league, LEAGUES))
+
+    for lg, data in results:
+        if not data:
+            continue
+        league_name = (data.get('leagues') or [{}])[0].get('name') or lg
+        for ev in data.get('events') or []:
+            state = (ev.get('status') or {}).get('type', {}).get('state')
+            if state not in ('in', 'post'):
+                continue
+            comp = (ev.get('competitions') or [{}])[0]
+            competitors = comp.get('competitors') or []
+            home = next((c for c in competitors if c.get('homeAway') == 'home'), None)
+            away = next((c for c in competitors if c.get('homeAway') == 'away'), None)
+            if not home or not away:
+                continue
+
+            item = {
+                'id': str(ev.get('id') or ''),
+                'leagueCode': lg,
+                'league': league_name,
+                'home': {
+                    'id': str((home.get('team') or {}).get('id') or ''),
+                    'name': (home.get('team') or {}).get('displayName') or '',
+                    'score': parse_score(home),
+                },
+                'away': {
+                    'id': str((away.get('team') or {}).get('id') or ''),
+                    'name': (away.get('team') or {}).get('displayName') or '',
+                    'score': parse_score(away),
+                },
+                'clock': ((comp.get('status') or {}).get('displayClock') or ''),
+                'statusText': (ev.get('status') or {}).get('type', {}).get('description') or '',
+            }
+
+            if state == 'in':
+                live.append(item)
+            else:
+                ko = parse_ko(ev)
+                if ko is None or ko < cutoff:
+                    continue          # 太老的完场不推
+                item['finished'] = True
+                finished.append(item)
+
+    return live, finished
+
+
+def push(matches):
+    body = json.dumps({'matches': matches}).encode('utf-8')
+    req = urllib.request.Request(
+        PUSH_URL, data=body, method='POST',
+        headers={'Content-Type': 'application/json', 'User-Agent': 'fmh-live-reporter'},
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        return resp.status, resp.read().decode('utf-8', 'replace')
+
+
+def main():
+    if not PUSH_URL or not SECRET:
+        print('PUSH_URL / PUSH_SECRET 未配置', file=sys.stderr)
+        return 2
+
+    live, finished = collect()
+    bj = datetime.now(timezone(timedelta(hours=8))).strftime('%H:%M:%S')
+
+    if not live and not finished:
+        print(f'[{bj}] 无进行中/刚完赛比赛')
+        return 0
+
+    try:
+        code, text = push(live + finished)
+        print(f'[{bj}] 上报 进行中{len(live)} 完场{len(finished)} → HTTP {code} {text[:150]}')
+        return 0 if code == 200 else 1
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+        print(f'[{bj}] 上报失败: {e}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

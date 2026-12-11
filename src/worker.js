@@ -1230,6 +1230,15 @@ async function routeApi(request, env, url) {
     } catch { /* ignore */ }
     return json({ bound: Boolean(bound), chatId: bound || null, botUsername: String(env.TG_BOT_USERNAME || '').replace(/^@/, '') })
   }
+  /* NAS 上报实时比分 → 立即比对并推送（抓取在 NAS，推送在 Worker） */
+  if (url.pathname === '/api/tg/live' && method === 'POST') {
+    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    const body = await readJsonBody(request)
+    const matches = Array.isArray(body?.matches) ? body.matches : null
+    if (!matches) return json({ ok: false, error: 'matches 必须是数组' }, 400)
+    const r = await tgPushLiveBatch(env, matches)
+    return json({ ok: true, ...r })
+  }
   if (url.pathname === '/api/admin/push-snapshot' && method === 'POST') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     if (!env.DATA_R2) return json({ ok: false, error: 'R2 未绑定' }, 400)
@@ -1829,6 +1838,95 @@ async function tgHandleWebhook(request, env, url) {
   }
   // 未知指令 → 回菜单，避免无反馈
   return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '收到～ 下方是功能菜单 👇', { reply_markup: kb }) })
+}
+
+/* NAS 上报的实时比分批量推送
+   matches: [{ id, league, leagueCode, home:{id,name,score}, away:{id,name,score}, clock, statusText }]
+   只有比分变化才推；每个 chat 只看自己关注的球队 */
+async function tgPushLiveBatch(env, matches) {
+  if (!env.TG_BOT_TOKEN) return { skipped: 'no bot token' }
+  // 1) 绑定的 chat
+  const chats = []
+  try {
+    const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+    for (const k of listed) {
+      try {
+        const c = JSON.parse((await env.USERS_KV.get(k.name)) || 'null')
+        if (c?.userKey) chats.push({ chatId: Number(k.name.slice('tg:chat:'.length)), userKey: c.userKey })
+      } catch { /* 脏数据跳过 */ }
+    }
+  } catch (err) { console.error('[live] list chats failed:', err?.message) }
+  if (!chats.length) return { pushed: 0, chats: 0 }
+
+  // 2) 找真正有比分变化的比赛（先算一次，避免每个 chat 重复判断）
+  const changed = []
+  for (const m of matches) {
+    if (!m?.id || m.home?.score == null || m.away?.score == null) continue
+    const sig = `${m.home.score}-${m.away.score}`
+
+    // 完场：单独用一个键去重，保证即便最终比分和最后一次实时比分相同，
+    // 也一定补一条「🏁 完场」收尾消息（否则用户永远停留在最后一个进球的通知）
+    if (m.finished) {
+      const ftKey = `tg:live:${m.id}:ft`
+      if (await env.USERS_KV.get(ftKey)) continue
+      await env.USERS_KV.put(ftKey, '1', { expirationTtl: 7 * 86400 })
+      await env.USERS_KV.put(`tg:live:${m.id}`, JSON.stringify({ sig, at: Date.now() }), { expirationTtl: 6 * 3600 })
+      changed.push({ ...m, sig })
+      continue
+    }
+
+    const key = `tg:live:${m.id}`
+    let prev = null
+    try { prev = JSON.parse((await env.USERS_KV.get(key)) || 'null') } catch { /* ignore */ }
+    if (prev?.sig === sig) continue          // 比分没变
+    await env.USERS_KV.put(key, JSON.stringify({ sig, at: Date.now() }), { expirationTtl: 6 * 3600 })
+    if (!prev && m.home.score === 0 && m.away.score === 0) continue  // 开场 0:0 不打扰
+    changed.push({ ...m, sig })
+  }
+  if (!changed.length) return { pushed: 0, chats: chats.length, changed: 0 }
+
+  // 3) 推给关注的 chat
+  let pushed = 0
+  for (const { chatId, userKey } of chats) {
+    if (await env.USERS_KV.get(`tg:mute:${chatId}`)) continue
+    if (await env.USERS_KV.get(`tg:liveoff:${chatId}`)) continue
+    let user = null
+    try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
+    const favIds = new Set()
+    for (const k of user?.favorites || []) favIds.add(String(k).split(':')[1])
+    if (!favIds.size) continue
+
+    for (const m of changed) {
+      const homeId = String(m.home?.id ?? '')
+      const awayId = String(m.away?.id ?? '')
+      const isHome = favIds.has(homeId)
+      const isAway = favIds.has(awayId)
+      if (!isHome && !isAway) continue
+      const favName = isHome ? m.home.name : m.away.name
+
+      const clock = m.clock ? `${m.clock} ` : ''
+      const hs = m.home.score
+      const as = m.away.score
+      const lead = hs === as ? '比分持平' : (hs > as ? `${m.home.name} 领先` : `${m.away.name} 领先`)
+      let head, tail
+      if (m.finished) {
+        head = `🏁 *${m.league || m.leagueCode}* · 完场`
+        tail = `赛果：${hs === as ? '平局' : (hs > as ? `${m.home.name} 胜` : `${m.away.name} 胜`)}｜关注：${favName}`
+      } else {
+        const statusTxt = /half|HT|中场/i.test(m.statusText || '') ? '中场休息' : '进行中'
+        head = `🔴 *${m.league || m.leagueCode}* · ${statusTxt} ${clock}`.trim()
+        tail = `${lead}｜关注：${favName}`
+      }
+      const text = [
+        head,
+        `**${m.home.name} ${hs} : ${as} ${m.away.name}**`,
+        tail,
+        `👉 [看直播/详情](https://sport.1007.us.ci/?m=${encodeURIComponent(m.id)})`,
+      ].join('\n')
+      if (await tgSend(env.TG_BOT_TOKEN, chatId, text)) pushed++
+    }
+  }
+  return { pushed, chats: chats.length, changed: changed.length }
 }
 
 async function tgRunTick(env) {
