@@ -1488,6 +1488,9 @@ function tgMenuKeyboard() {
       ],
       [
         { text: '🏆 关注赛果', callback_data: 'menu:results' },
+        { text: '🔔 提醒', callback_data: 'menu:notify' },
+      ],
+      [
         { text: '🧪 测试推送', callback_data: 'menu:test' },
       ],
       [
@@ -1639,6 +1642,20 @@ async function tgHandleCallback(env, cb) {
     const r = await tgResultsText(env, chatId)
     return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
   }
+  if (data === 'menu:notify') {
+    const muteKey = `tg:mute:${chatId}`
+    const wasMuted = Boolean(await env.USERS_KV.get(muteKey))
+    if (wasMuted) {
+      await env.USERS_KV.delete(muteKey)
+      await tgSend(env.TG_BOT_TOKEN, chatId, '✅ *提醒已开启*\n关注球队的赛前/赛后推送将自动弹出通知。', { reply_markup: tgMenuKeyboard() })
+      // 顺带发一条测试提醒，验证通知会弹出
+      await tgSend(env.TG_BOT_TOKEN, chatId, '🔔 *测试提醒*\n\n收到这条消息并弹出通知，就说明提醒功能正常！')
+    } else {
+      await env.USERS_KV.put(muteKey, '1')
+      await tgSend(env.TG_BOT_TOKEN, chatId, '🔇 *提醒已关闭*\n关注球队的赛前/赛后推送已暂停，不再弹出通知。\n需要时点击本按钮重新开启。', { reply_markup: tgMenuKeyboard() })
+    }
+    return true
+  }
   if (data === 'menu:test') {
     return tgSend(env.TG_BOT_TOKEN, chatId, '🧪 *测试推送*\n\n这是一条测试消息——收到它说明推送链路正常工作！\n\n• 赛前 60 分钟提醒：关注球队开赛时推送\n• 赛后战报：完场后推送比分与关键片段', { reply_markup: tgMenuKeyboard() })
   }
@@ -1769,6 +1786,8 @@ async function tgRunTick(env) {
   }
 
   for (const { chatId, userKey } of chats) {
+    // 用户在菜单里关闭了提醒 → 跳过推送
+    if (await env.USERS_KV.get(`tg:mute:${chatId}`)) continue
     let user = null
     try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
     const fav = new Map()
