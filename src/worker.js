@@ -1424,7 +1424,8 @@ async function runScheduledSync(env) {
 const TG_API = 'https://api.telegram.org'
 const TG_PRE_LEAD_MS = 60 * 60 * 1000   // 开赛前 60 分钟提醒
 const TG_POST_WINDOW_MS = 3 * 60 * 60 * 1000 // 完场 3 小时内补推（tick 粒度兜底）
-const TG_TICK_COOLDOWN_MS = 5 * 60 * 1000
+// tick 冷却：外部定时器每 1 分钟打一次，留 10s 余量防重复
+const TG_TICK_COOLDOWN_MS = 50 * 1000
 
 function tgRandomToken() {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
