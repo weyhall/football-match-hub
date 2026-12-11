@@ -6,13 +6,18 @@ name: Refresh Snapshot
 # 唯一需要的 secret：SNAPSHOT_SECRET（值 = Worker 的 TG_SECRET）
 on:
   schedule:
-    - cron: '20 21 * * *'  # 每天 05:20 BJ（欧冠/欧联赛后）
-    - cron: '40 15 * * *'  # 每天 23:40 BJ（五大联赛赛后）
+    - cron: '*/5 * * * *'  # 每 5 分钟（GitHub cron 最小粒度）
   workflow_dispatch: {}
+
+# 同一时刻只跑一个，避免排队堆积
+concurrency:
+  group: refresh-snapshot
+  cancel-in-progress: false
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
 
