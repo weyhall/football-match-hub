@@ -1228,6 +1228,13 @@ async function routeApi(request, env, url) {
     } catch { /* ignore */ }
     return json({ bound: Boolean(bound), chatId: bound || null, botUsername: String(env.TG_BOT_USERNAME || '').replace(/^@/, '') })
   }
+  if (url.pathname === '/api/tg/debug-results' && method === 'GET') {
+    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    const chatId = url.searchParams.get('chat')
+    const diag = []
+    const r = await tgResultsText(env, chatId, diag)
+    return json({ ok: true, text: r.text, diag })
+  }
   if (url.pathname === '/api/tg/unbind' && method === 'POST') {
     const auth = await getAuthedUser(request, env)
     if (!auth) return json({ error: '请先登录' }, 401)
@@ -1433,6 +1440,20 @@ async function tgAnswer(token, cbId) {
   } catch { /* 忽略：answer 失败不影响主流程 */ }
 }
 
+/* 底部常驻键盘（ReplyKeyboard）——真正出现在输入框下方的菜单栏 */
+function tgReplyKeyboard() {
+  return {
+    keyboard: [
+      [{ text: '⚽ 我的关注' }, { text: '📅 今日赛程' }],
+      [{ text: '🏆 关注赛果' }, { text: '🔔 提醒' }],
+      [{ text: '🧪 测试推送' }, { text: '❌ 解绑' }],
+    ],
+    resize_keyboard: true,
+    is_persistent: true, // 常驻显示，不随消息消失
+    input_field_placeholder: '点下方按钮，或输入 /help',
+  }
+}
+
 /* 主菜单按钮：常驻输入框左侧（桌面端输入框下方左下角） */
 async function tgSetMenuButton(token, chatId) {
   try {
@@ -1457,7 +1478,7 @@ function tgBeijingFmt(ms) {
 }
 
 /* ESPN summary → 事件时间线（服务端最小复刻前端 parseEspnSummary） */
-async function tgFetchEvents(leagueCode, matchId) {
+async function tgFetchEvents(leagueCode, matchId, diag) {
   try {
     const raw = await fetchJsonWithTimeout(`${ESPN_SITE}/${leagueCode}/summary?event=${matchId}`, {}, 8000)
     const out = []
@@ -1473,8 +1494,13 @@ async function tgFetchEvents(leagueCode, matchId) {
       else if (/red/i.test(combined)) out.push({ clk, player, tag: '红牌' })
       else if (/yellow/i.test(combined)) out.push({ clk, player, tag: '黄牌' })
     }
+    if (diag) diag.push({ ok: true, keys: (raw?.keyEvents || []).length, out: out.length })
     return out
-  } catch { return [] }
+  } catch (err) {
+    if (diag) diag.push({ ok: false, err: `${err?.name}: ${err?.message}`.slice(0, 200) })
+    console.error('[tg] events failed', leagueCode, matchId, err?.message)
+    return []
+  }
 }
 
 /* ---- 菜单键盘 ---- */
@@ -1585,7 +1611,7 @@ async function tgFavMatchList(env, chatId, limit = 3) {
   return { userKey, done: done.slice(0, limit) }
 }
 
-async function tgResultsText(env, chatId) {
+async function tgResultsText(env, chatId, diag) {
   const r = await tgFavMatchList(env, chatId, 3)
   if (!r) return { text: '你还未绑定，无法查询赛果。', menu: false }
   if (r.error) return { text: '赛程数据正在同步，请稍后再试。', menu: false }
@@ -1594,10 +1620,15 @@ async function tgResultsText(env, chatId) {
   try {
     const zhObj = await env.DATA_R2.get('player-zh.json')
     if (zhObj?.body) {
-      const zh = JSON.parse(await new Response(zhObj.body).text())
-      for (const [en, zhName] of Object.entries(zh || {})) zhMap.set(String(en).toLowerCase(), zhName)
+      const json = JSON.parse(await new Response(zhObj.body).text())
+      // 结构：{ names: { "英文名|生日": { zh: "中文名" }, ... } }
+      for (const [k, v] of Object.entries(json?.names || {})) {
+        const en = k.split('|')[0]?.trim().toLowerCase()
+        const cleanZh = String(v?.zh || '').replace(/\s*\([^)]*\)$/, '').trim()
+        if (en && cleanZh && !zhMap.has(en)) zhMap.set(en, cleanZh)
+      }
     }
-  } catch { /* 中文名缺失则用英文 */ }
+  } catch (err) { console.error('[tg] zh map failed:', err?.message) }
   const zh = (p) => zhMap.get(String(p || '').toLowerCase()) || p || '未知球员'
   const lines = []
   for (const m of r.done) {
@@ -1606,18 +1637,36 @@ async function tgResultsText(env, chatId) {
     const date = new Date(f.ko).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
     lines.push(`**${date} · ${m.league}**\n${f.home.name} ${score} ${f.away.name}`)
     try {
-      const events = await tgFetchEvents(f.league, f.id)
-      const shown = events.slice(0, 8)
-      if (shown.length) {
-        lines.push('关键片段：')
-        for (const e of shown) {
-          const icon = e.tag === '红牌' || e.tag === '两黄变红' ? '🟥' : e.tag === '黄牌' ? '🟨' : '⚽'
-          lines.push(`  ${icon} ${e.clock || '—'}' ${e.tag ? `${e.tag} ` : ''}${zh(e.player)}`)
+      // 优先用快照内置 events（同步时已从 ESPN 抓取并归一化），无需再请求上游
+      let events = Array.isArray(f.events) && f.events.length ? f.events : null
+      if (!events) {
+        const fetched = await tgFetchEvents(f.league, f.id, diag)
+        events = fetched.map((e) => ({ clock: e.clk, kind: /红/.test(e.tag) ? 'red' : 'goal', player: e.player }))
+      }
+      const key = events.filter((e) => ['goal', 'pen', 'og', 'red', 'yellow-red'].includes(e.kind))
+      // 同名球员多球合并，保留各自分钟
+      const goalMap = new Map()
+      const reds = []
+      for (const ev of key) {
+        const name = zh(ev.player)
+        if (ev.kind === 'red' || ev.kind === 'yellow-red') {
+          reds.push(`  🟥 ${ev.clock || '—'} ${ev.kind === 'yellow-red' ? '两黄变红 ' : ''}${name}`)
+        } else {
+          const k = `${name}__${ev.kind}`
+          const suffix = ev.kind === 'pen' ? '(点)' : ev.kind === 'og' ? '(乌)' : ''
+          if (!goalMap.has(k)) goalMap.set(k, { name, suffix, clocks: [] })
+          if (ev.clock) goalMap.get(k).clocks.push(ev.clock)
         }
+      }
+      const goalLines = [...goalMap.values()].map((g) => `  ⚽ ${g.clocks.join(', ') || '—'} ${g.name}${g.suffix}`)
+      const all = [...goalLines, ...reds]
+      if (all.length) {
+        lines.push('关键片段：')
+        lines.push(...all)
       } else {
         lines.push('关键片段：本场无进球/红牌记录')
       }
-    } catch (err) { console.error('[tg] events fetch failed:', f.league, f.id, err?.message); lines.push('关键片段：本场无进球/红牌记录') }
+    } catch (err) { console.error('[tg] events failed:', f.league, f.id, err?.message); lines.push('关键片段：本场无进球/红牌记录') }
     lines.push('')
   }
   return { text: `🏆 *关注赛果（最近 ${r.done.length} 场完场）*\n${lines.join('\n')}`, menu: true }
@@ -1631,32 +1680,32 @@ async function tgHandleCallback(env, cb) {
   const data = String(cb?.data || '')
   if (data === 'menu:favs') {
     const r = await tgFavsText(env, chatId)
-    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgReplyKeyboard() } : undefined)
   }
   if (data === 'menu:today') {
     const r = await tgTodayText(env, chatId)
-    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgReplyKeyboard() } : undefined)
   }
   if (data === 'menu:results') {
     const r = await tgResultsText(env, chatId)
-    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgReplyKeyboard() } : undefined)
   }
   if (data === 'menu:notify') {
     const muteKey = `tg:mute:${chatId}`
     const wasMuted = Boolean(await env.USERS_KV.get(muteKey))
     if (wasMuted) {
       await env.USERS_KV.delete(muteKey)
-      await tgSend(env.TG_BOT_TOKEN, chatId, '✅ *提醒已开启*\n关注球队的赛前/赛后推送将自动弹出通知。', { reply_markup: tgMenuKeyboard() })
+      await tgSend(env.TG_BOT_TOKEN, chatId, '✅ *提醒已开启*\n关注球队的赛前/赛后推送将自动弹出通知。', { reply_markup: tgReplyKeyboard() })
       // 顺带发一条测试提醒，验证通知会弹出
       await tgSend(env.TG_BOT_TOKEN, chatId, '🔔 *测试提醒*\n\n收到这条消息并弹出通知，就说明提醒功能正常！')
     } else {
       await env.USERS_KV.put(muteKey, '1')
-      await tgSend(env.TG_BOT_TOKEN, chatId, '🔇 *提醒已关闭*\n关注球队的赛前/赛后推送已暂停，不再弹出通知。\n需要时点击本按钮重新开启。', { reply_markup: tgMenuKeyboard() })
+      await tgSend(env.TG_BOT_TOKEN, chatId, '🔇 *提醒已关闭*\n关注球队的赛前/赛后推送已暂停，不再弹出通知。\n需要时点击本按钮重新开启。', { reply_markup: tgReplyKeyboard() })
     }
     return true
   }
   if (data === 'menu:test') {
-    return tgSend(env.TG_BOT_TOKEN, chatId, '🧪 *测试推送*\n\n这是一条测试消息——收到它说明推送链路正常工作！\n\n• 赛前 60 分钟提醒：关注球队开赛时推送\n• 赛后战报：完场后推送比分与关键片段', { reply_markup: tgMenuKeyboard() })
+    return tgSend(env.TG_BOT_TOKEN, chatId, '🧪 *测试推送*\n\n这是一条测试消息——收到它说明推送链路正常工作！\n\n• 赛前 60 分钟提醒：关注球队开赛时推送\n• 赛后战报：完场后推送比分与关键片段', { reply_markup: tgReplyKeyboard() })
   }
   if (data === 'menu:unbind') {
     await env.USERS_KV.delete(`tg:chat:${chatId}`)
@@ -1681,8 +1730,21 @@ async function tgHandleWebhook(request, env, url) {
   if (!msg?.text) return json({ ok: true, ignored: true })
   const chatId = msg.chat?.id
   const text = String(msg.text).trim()
-  // 主菜单按钮常驻输入框左侧（首次交互即设置）
-  await tgSetMenuButton(env.TG_BOT_TOKEN, chatId)
+  const kb = tgReplyKeyboard()
+
+  // 底部键盘按钮文字 → 映射到对应动作（无需 callback）
+  const replyMap = {
+    '⚽ 我的关注': 'menu:favs',
+    '📅 今日赛程': 'menu:today',
+    '🏆 关注赛果': 'menu:results',
+    '🔔 提醒': 'menu:notify',
+    '🧪 测试推送': 'menu:test',
+    '❌ 解绑': 'menu:unbind',
+  }
+  if (replyMap[text]) {
+    return json({ ok: true, replied: await tgHandleCallback(env, { id: 'reply', message: { chat: { id: chatId } }, data: replyMap[text], _reply: kb }) })
+  }
+
   const parts = text.split(/\s+/)
   const cmd = (parts[0] || '').toLowerCase()
 
@@ -1690,21 +1752,21 @@ async function tgHandleWebhook(request, env, url) {
     let bind = null
     try { bind = JSON.parse((await env.USERS_KV.get(`tg:bind:${parts[1]}`)) || 'null') } catch { /* 脏数据忽略 */ }
     if (!bind?.userKey) {
-      return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '❌ 绑定码无效或已过期。\n请回到球赛一站通 → 点头像 → *Telegram 推送* 重新获取。') })
+      return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '❌ 绑定码无效或已过期。\n请回到球赛一站通 → 点头像 → *Telegram 推送* 重新获取。', { reply_markup: kb }) })
     }
     await env.USERS_KV.put(`tg:chat:${chatId}`, JSON.stringify({ userKey: bind.userKey, boundAt: Date.now() }))
     await env.USERS_KV.delete(`tg:bind:${parts[1]}`)
-    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 绑定成功！\n你的关注球队将收到：\n• 赛前 60 分钟观赛提醒\n• 完场后的比分与关键片段战报', { reply_markup: tgMenuKeyboard() }) })
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 绑定成功！\n你的关注球队将收到：\n• 赛前 60 分钟观赛提醒\n• 完场后的比分与关键片段战报', { reply_markup: kb }) })
   }
   if (cmd === '/unbind') {
     await env.USERS_KV.delete(`tg:chat:${chatId}`)
-    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 已解绑，不再推送。') })
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 已解绑，不再推送。', { reply_markup: { remove_keyboard: true } }) })
   }
   if (cmd === '/help' || cmd === '/start' || cmd === '/menu') {
-    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒（含直播台）\n• 赛后战报：比分 + 进球/红牌时间线\n• 使用下方菜单管理你的推送', { reply_markup: tgMenuKeyboard() }) })
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒（含直播台）\n• 赛后战报：比分 + 进球/红牌时间线\n• 点击下方菜单栏使用全部功能', { reply_markup: kb }) })
   }
   // 未知指令 → 回菜单，避免无反馈
-  return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '收到～ 下方是功能菜单 👇', { reply_markup: tgMenuKeyboard() }) })
+  return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '收到～ 下方是功能菜单 👇', { reply_markup: kb }) })
 }
 
 async function tgRunTick(env) {
@@ -1737,10 +1799,15 @@ async function tgRunTick(env) {
   try {
     const zhObj = await env.DATA_R2.get('player-zh.json')
     if (zhObj?.body) {
-      const zh = JSON.parse(await new Response(zhObj.body).text())
-      for (const [en, zhName] of Object.entries(zh || {})) zhMap.set(String(en).toLowerCase(), zhName)
+      const json = JSON.parse(await new Response(zhObj.body).text())
+      // 结构：{ names: { "英文名|生日": { zh: "中文名" }, ... } }
+      for (const [k, v] of Object.entries(json?.names || {})) {
+        const en = k.split('|')[0]?.trim().toLowerCase()
+        const cleanZh = String(v?.zh || '').replace(/\s*\([^)]*\)$/, '').trim()
+        if (en && cleanZh && !zhMap.has(en)) zhMap.set(en, cleanZh)
+      }
     }
-  } catch { /* 中文名缺失则用英文 */ }
+  } catch (err) { console.error('[tg] zh map failed:', err?.message) }
 
   const now = Date.now()
   const pushedSet = new Set()
