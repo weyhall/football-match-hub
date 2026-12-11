@@ -1230,6 +1230,19 @@ async function routeApi(request, env, url) {
     } catch { /* ignore */ }
     return json({ bound: Boolean(bound), chatId: bound || null, botUsername: String(env.TG_BOT_USERNAME || '').replace(/^@/, '') })
   }
+  if (url.pathname === '/api/admin/push-snapshot' && method === 'POST') {
+    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!env.DATA_R2) return json({ ok: false, error: 'R2 未绑定' }, 400)
+    const body = await readJsonBody(request)
+    if (!body?.snapshot?.leagues?.length) return json({ ok: false, error: '快照格式无效' }, 400)
+    const payload = JSON.stringify(body.snapshot)
+    await env.DATA_R2.put('snapshot.json', payload, { httpMetadata: { contentType: 'application/json' } })
+    if (body.lite) {
+      await env.DATA_R2.put('snapshot-lite.json', JSON.stringify(body.lite), { httpMetadata: { contentType: 'application/json' } })
+    }
+    await env.DATA_R2.put('player-zh.json', JSON.stringify(body.playerZh || {}), { httpMetadata: { contentType: 'application/json' } })
+    return json({ ok: true, bytes: payload.length, generatedAt: body.snapshot.generatedAt })
+  }
   if (url.pathname === '/api/admin/migrate-kv' && method === 'POST') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     if (!env.DB || !env.LEGACY_KV) return json({ ok: false, error: 'DB 或 LEGACY_KV 未绑定' }, 400)

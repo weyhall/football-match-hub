@@ -1,7 +1,9 @@
 name: Refresh Snapshot
 
-# 定时刷新近期完场比赛的比分与关键事件，并推送到 R2 / 站点静态资源
-# 比赛日多次运行，保证「关注赛果」拿到最新比分
+# 定时刷新近期完场比赛的比分与关键事件，并推送到线上
+# 方案：在 runner 跑刷新脚本（拉公开 ESPN 接口，无需 Cloudflare 凭据），
+#       再把结果 POST 给 Worker 的 /api/admin/push-snapshot 写入 R2。
+# 唯一需要的 secret：SNAPSHOT_SECRET（值 = Worker 的 TG_SECRET）
 on:
   schedule:
     - cron: '20 21 * * *'  # 每天 05:20 BJ（欧冠/欧联赛后）
@@ -21,23 +23,31 @@ jobs:
       - name: Refresh recent snapshot
         run: node scripts/refresh-recent-snapshot.mjs
 
-      - name: Split & prepare dist
-        run: |
-          node scripts/split-snapshot.mjs
-          node scripts/prepare-dist.mjs
+      - name: Build lite snapshot
+        run: node scripts/split-snapshot.mjs
 
-      - name: Upload snapshot to R2
+      - name: Push snapshot to Worker (writes R2)
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SECRET: ${{ secrets.SNAPSHOT_SECRET }}
         run: |
-          npx --yes wrangler r2 object put football-match-hub-data/snapshot.json \
-            --file=dist/data/snapshot.json --remote
-          npx --yes wrangler r2 object put football-match-hub-data/snapshot-lite.json \
-            --file=dist/data/snapshot-lite.json --remote
-
-      - name: Deploy static assets
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler deploy
+          set -e
+          if [ -z "$SECRET" ]; then
+            echo "::error::secret SNAPSHOT_SECRET 未设置"
+            exit 1
+          fi
+          node -e '
+          const fs = require("fs");
+          const snap = JSON.parse(fs.readFileSync("data/snapshot.json", "utf8"));
+          const lite = JSON.parse(fs.readFileSync("data/snapshot-lite.json", "utf8"));
+          const playerZh = JSON.parse(fs.readFileSync("data/player-zh.json", "utf8"));
+          const body = JSON.stringify({ snapshot: snap, lite, playerZh });
+          console.log("payload MB:", (body.length / 1048576).toFixed(2));
+          const url = "https://sport.1007.us.ci/api/admin/push-snapshot?s=" + encodeURIComponent(process.env.SECRET);
+          fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body })
+            .then(async (r) => {
+              const text = await r.text();
+              console.log("HTTP", r.status, text.slice(0, 300));
+              if (!r.ok) process.exit(1);
+            })
+            .catch((e) => { console.error("upload failed:", e.message); process.exit(1); });
+          '
