@@ -1433,6 +1433,20 @@ async function tgAnswer(token, cbId) {
   } catch { /* 忽略：answer 失败不影响主流程 */ }
 }
 
+/* 主菜单按钮：常驻输入框左侧（桌面端输入框下方左下角） */
+async function tgSetMenuButton(token, chatId) {
+  try {
+    await fetch(`${TG_API}/bot${token}/setChatMenuButton`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        menu_button: { text: '⚽ 菜单', keyboard: tgMenuKeyboard() },
+      }),
+    })
+  } catch { /* 忽略：设置失败不影响主流程 */ }
+}
+
 function tgBeijingFmt(ms) {
   try {
     return new Intl.DateTimeFormat('zh-CN', {
@@ -1473,7 +1487,10 @@ function tgMenuKeyboard() {
         { text: '📅 今日赛程', callback_data: 'menu:today' },
       ],
       [
+        { text: '🏆 关注赛果', callback_data: 'menu:results' },
         { text: '🧪 测试推送', callback_data: 'menu:test' },
+      ],
+      [
         { text: '❌ 解绑', callback_data: 'menu:unbind' },
       ],
     ],
@@ -1541,6 +1558,69 @@ async function tgTodayText(env, chatId) {
   return { text: `📅 *关注球队 · 今日赛程（${today}）*\n${rows.join('\n')}`, menu: true }
 }
 
+/* 关注球队最近完场赛果（比分 + 关键片段时间线） */
+async function tgFavMatchList(env, chatId, limit = 3) {
+  const userKey = await tgGetUserKey(env, chatId)
+  if (!userKey) return null
+  let user = null
+  try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
+  if (!user) return null
+  const snap = await tgLoadSnapshot(env)
+  if (!snap?.leagues?.length) return { error: 'no snapshot' }
+  const favIds = new Set()
+  for (const k of user.favorites || []) favIds.add(String(k.split(':')[1]))
+  const done = []
+  for (const lg of snap.leagues) {
+    for (const f of lg.fixtures || []) {
+      if (f.status !== 'post') continue
+      if (f.home.score == null || f.away.score == null) continue
+      if (!favIds.has(String(f.home.id)) && !favIds.has(String(f.away.id))) continue
+      const homeFav = favIds.has(String(f.home.id))
+      done.push({ league: lg.name, leagueCode: f.league, id: f.id, homeFav, f })
+    }
+  }
+  done.sort((a, b) => new Date(b.f.ko).getTime() - new Date(a.f.ko).getTime())
+  return { userKey, done: done.slice(0, limit) }
+}
+
+async function tgResultsText(env, chatId) {
+  const r = await tgFavMatchList(env, chatId, 3)
+  if (!r) return { text: '你还未绑定，无法查询赛果。', menu: false }
+  if (r.error) return { text: '赛程数据正在同步，请稍后再试。', menu: false }
+  if (!r.done.length) return { text: '关注球队最近暂无完场比赛。\n下一场完场后，这里会显示比分与关键片段。', menu: true }
+  const zhMap = new Map()
+  try {
+    const zhObj = await env.DATA_R2.get('player-zh.json')
+    if (zhObj?.body) {
+      const zh = JSON.parse(await new Response(zhObj.body).text())
+      for (const [en, zhName] of Object.entries(zh || {})) zhMap.set(String(en).toLowerCase(), zhName)
+    }
+  } catch { /* 中文名缺失则用英文 */ }
+  const zh = (p) => zhMap.get(String(p || '').toLowerCase()) || p || '未知球员'
+  const lines = []
+  for (const m of r.done) {
+    const f = m.f
+    const score = `${f.home.score} : ${f.away.score}`
+    const date = new Date(f.ko).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
+    lines.push(`**${date} · ${f.league ?? ''}**\n${f.home.name} ${score} ${f.away.name}`)
+    try {
+      const events = await tgFetchEvents(f.league, f.id)
+      const shown = events.slice(0, 8)
+      if (shown.length) {
+        lines.push('关键片段：')
+        for (const e of shown) {
+          const icon = e.tag === '红牌' || e.tag === '两黄变红' ? '🟥' : e.tag === '黄牌' ? '🟨' : '⚽'
+          lines.push(`  ${icon} ${e.clock || '—'}' ${e.tag ? `${e.tag} ` : ''}${zh(e.player)}`)
+        }
+      } else {
+        lines.push('关键片段：本场无进球/红牌记录')
+      }
+    } catch { /* 事件拉取失败不阻塞 */ }
+    lines.push('')
+  }
+  return { text: `🏆 *关注赛果（最近 ${r.done.length} 场完场）*\n${lines.join('\n')}`, menu: true }
+}
+
 /* 菜单按钮回调处理 */
 async function tgHandleCallback(env, cb) {
   const chatId = cb?.message?.chat?.id
@@ -1553,6 +1633,10 @@ async function tgHandleCallback(env, cb) {
   }
   if (data === 'menu:today') {
     const r = await tgTodayText(env, chatId)
+    return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
+  }
+  if (data === 'menu:results') {
+    const r = await tgResultsText(env, chatId)
     return tgSend(env.TG_BOT_TOKEN, chatId, r.text, r.menu ? { reply_markup: tgMenuKeyboard() } : undefined)
   }
   if (data === 'menu:test') {
@@ -1581,6 +1665,8 @@ async function tgHandleWebhook(request, env, url) {
   if (!msg?.text) return json({ ok: true, ignored: true })
   const chatId = msg.chat?.id
   const text = String(msg.text).trim()
+  // 主菜单按钮常驻输入框左侧（首次交互即设置）
+  await tgSetMenuButton(env.TG_BOT_TOKEN, chatId)
   const parts = text.split(/\s+/)
   const cmd = (parts[0] || '').toLowerCase()
 
