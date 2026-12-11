@@ -20,8 +20,13 @@ binding = "ASSETS"
 run_worker_first = ["/api/*", "/data/snapshot.json", "/data/snapshot-lite.json", "/data/player-zh.json", "/data/openfootball-fallback.json", "/data/rosters/*"]
 
 [[kv_namespaces]]
-binding = "USERS_KV"
+binding = "LEGACY_KV"
 id = "ebb8ecc26da6461a97b3cf2f0a1e9e12"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "football-hub-db"
+database_id = "9b7f4254-5008-4443-aa36-3ff0be571982"
 
 [[r2_buckets]]
 binding = "DATA_R2"

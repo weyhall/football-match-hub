@@ -1,3 +1,5 @@
+import { createD1KV, migrateKvToD1 } from './d1kv.js'
+
 const SESSION_COOKIE = 'fmh_session'
 const SESSION_TTL = 60 * 60 * 24 * 30 // 30 days
 const PBKDF2_ITERS = 100000
@@ -1228,8 +1230,13 @@ async function routeApi(request, env, url) {
     } catch { /* ignore */ }
     return json({ bound: Boolean(bound), chatId: bound || null, botUsername: String(env.TG_BOT_USERNAME || '').replace(/^@/, '') })
   }
-  if (url.pathname === '/api/tg/debug-results' && method === 'GET') {
+  if (url.pathname === '/api/admin/migrate-kv' && method === 'POST') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!env.DB || !env.LEGACY_KV) return json({ ok: false, error: 'DB 或 LEGACY_KV 未绑定' }, 400)
+    const r = await migrateKvToD1(env.DB, env.LEGACY_KV)
+    return json({ ok: true, ...r })
+  }
+  if (url.pathname === '/api/tg/debug-results' && method === 'GET') {    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     const chatId = url.searchParams.get('chat')
     const diag = []
     const r = await tgResultsText(env, chatId, diag)
@@ -1586,8 +1593,9 @@ async function tgTodayText(env, chatId) {
   return { text: `📅 *关注球队 · 今日赛程（${today}）*\n${rows.join('\n')}`, menu: true }
 }
 
-/* 关注球队最近完场赛果（比分 + 关键片段时间线） */
-async function tgFavMatchList(env, chatId, limit = 3) {
+/* 关注球队最近完场赛果（比分 + 关键片段时间线）
+   perTeam=true：每支关注球队各取最近 1 场（避免同一天多场比赛把某队挤掉） */
+async function tgFavMatchList(env, chatId, limit = 3, perTeam = false) {
   const userKey = await tgGetUserKey(env, chatId)
   if (!userKey) return null
   let user = null
@@ -1597,22 +1605,34 @@ async function tgFavMatchList(env, chatId, limit = 3) {
   if (!snap?.leagues?.length) return { error: 'no snapshot' }
   const favIds = new Set()
   for (const k of user.favorites || []) favIds.add(String(k.split(':')[1]))
-  const done = []
+  const all = []
   for (const lg of snap.leagues) {
     for (const f of lg.fixtures || []) {
       if (f.status !== 'post') continue
       if (f.home.score == null || f.away.score == null) continue
       if (!favIds.has(String(f.home.id)) && !favIds.has(String(f.away.id))) continue
       const homeFav = favIds.has(String(f.home.id))
-      done.push({ league: lg.name, leagueCode: f.league, id: f.id, homeFav, f })
+      all.push({ league: lg.name, leagueCode: f.league, id: f.id, homeFav, f })
     }
   }
-  done.sort((a, b) => new Date(b.f.ko).getTime() - new Date(a.f.ko).getTime())
-  return { userKey, done: done.slice(0, limit) }
+  all.sort((a, b) => new Date(b.f.ko).getTime() - new Date(a.f.ko).getTime())
+
+  if (!perTeam) return { userKey, done: all.slice(0, limit) }
+
+  // 每支关注球队各取最近 1 场，再整体按时间排序
+  const seen = new Set()
+  const picked = []
+  for (const m of all) {
+    const favId = favIds.has(String(m.f.home.id)) ? String(m.f.home.id) : String(m.f.away.id)
+    if (seen.has(favId)) continue
+    seen.add(favId)
+    picked.push(m)
+  }
+  return { userKey, done: picked.slice(0, limit), totalTeams: seen.size }
 }
 
 async function tgResultsText(env, chatId, diag) {
-  const r = await tgFavMatchList(env, chatId, 3)
+  const r = await tgFavMatchList(env, chatId, 10, true)
   if (!r) return { text: '你还未绑定，无法查询赛果。', menu: false }
   if (r.error) return { text: '赛程数据正在同步，请稍后再试。', menu: false }
   if (!r.done.length) return { text: '关注球队最近暂无完场比赛。\n下一场完场后，这里会显示比分与关键片段。', menu: true }
@@ -1669,7 +1689,7 @@ async function tgResultsText(env, chatId, diag) {
     } catch (err) { console.error('[tg] events failed:', f.league, f.id, err?.message); lines.push('关键片段：本场无进球/红牌记录') }
     lines.push('')
   }
-  return { text: `🏆 *关注赛果（最近 ${r.done.length} 场完场）*\n${lines.join('\n')}`, menu: true }
+  return { text: `🏆 *关注赛果（各队最近 1 场）*\n${lines.join('\n')}`, menu: true }
 }
 
 /* 菜单按钮回调处理 */
@@ -1882,6 +1902,10 @@ async function tgRunTick(env) {
 
 export default {
   async fetch(request, env, ctx) {
+    // D1 优先：有 D1 绑定时用适配层替换 USERS_KV，业务代码零改动
+    if (env.DB) {
+      env.USERS_KV = createD1KV(env.DB, env.LEGACY_KV || env.USERS_KV)
+    }
     const url = new URL(request.url)
     try {
       if (url.pathname.startsWith('/api/')) {
@@ -1923,6 +1947,7 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
+    if (env.DB) env.USERS_KV = createD1KV(env.DB, env.LEGACY_KV || env.USERS_KV)
     ctx.waitUntil(runScheduledSync(env))
   },
 }
