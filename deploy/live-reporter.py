@@ -20,6 +20,10 @@ ESPN = 'https://site.web.api.espn.com/apis/site/v2/sports/soccer'
 LEAGUES = ['eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1', 'uefa.champions', 'uefa.europa']
 PUSH_URL = os.environ.get('PUSH_URL', '')
 SECRET = os.environ.get('PUSH_SECRET', '')
+# 快照增量更新端点：默认从 PUSH_URL 派生出 /api/admin/patch-snapshot，沿用同一个 s=
+PATCH_URL = os.environ.get('PATCH_URL', '')
+if not PATCH_URL and PUSH_URL:
+    PATCH_URL = PUSH_URL.replace('/api/tg/live', '/api/admin/patch-snapshot')
 PROXY = os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy') or ''
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -114,6 +118,7 @@ def collect():
                 },
                 'clock': ((comp.get('status') or {}).get('displayClock') or ''),
                 'statusText': (ev.get('status') or {}).get('type', {}).get('description') or '',
+                'status': state,
             }
 
             if state == 'in':
@@ -128,10 +133,10 @@ def collect():
     return live, finished
 
 
-def push(matches):
+def push(matches, url=None):
     body = json.dumps({'matches': matches}).encode('utf-8')
     req = urllib.request.Request(
-        PUSH_URL, data=body, method='POST',
+        url or PUSH_URL, data=body, method='POST',
         headers={'Content-Type': 'application/json', 'User-Agent': 'fmh-live-reporter'},
     )
     with urllib.request.urlopen(req, timeout=25) as resp:
@@ -150,13 +155,33 @@ def main():
         print(f'[{bj}] 无进行中/刚完赛比赛')
         return 0
 
+    msgs = []
+    rc = 0
+
+    # 1) 推送（进球/完场通知）
     try:
         code, text = push(live + finished)
-        print(f'[{bj}] 上报 进行中{len(live)} 完场{len(finished)} → HTTP {code} {text[:150]}')
-        return 0 if code == 200 else 1
+        msgs.append(f'推送 HTTP {code} {text[:110]}')
+        if code != 200:
+            rc = 1
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
-        print(f'[{bj}] 上报失败: {e}', file=sys.stderr)
-        return 1
+        msgs.append(f'推送失败: {e}')
+        rc = 1
+
+    # 2) 顺带把比分写回网页快照（替代不可靠的 GitHub Actions cron）
+    try:
+        patch_url = PATCH_URL
+        if patch_url:
+            code2, text2 = push(live + finished, patch_url)
+            msgs.append(f'快照 HTTP {code2} {text2[:110]}')
+            if code2 != 200:
+                rc = 1
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+        msgs.append(f'快照更新失败: {e}')
+        rc = 1
+
+    print(f'[{bj}] 进行中{len(live)} 完场{len(finished)} | ' + ' | '.join(msgs))
+    return rc
 
 
 if __name__ == '__main__':

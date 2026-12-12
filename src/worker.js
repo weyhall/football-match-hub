@@ -1467,6 +1467,83 @@ async function routeApi(request, env, url) {
     }
     return json({ ok: true, ...out })
   }
+  /* 增量更新快照比分（NAS 每分钟调用，和实时推送共用同一份抓取结果）
+     POST /api/admin/patch-snapshot?s=<TG_SECRET>
+     body: { matches:[{ id, home:{score}, away:{score}, status, statusText, clock }] }
+     只改已存在场次的比分/状态，不动其他字段；找不到的 id 忽略。
+     这样网页端的进行中比分也能跟着每分钟更新，不依赖 GitHub Actions 的 cron。 */
+  if (url.pathname === '/api/admin/patch-snapshot' && method === 'POST') {
+    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!env.DATA_R2) return json({ ok: false, error: 'R2 未绑定' }, 400)
+    const body = await readJsonBody(request)
+    const matches = Array.isArray(body?.matches) ? body.matches : null
+    if (!matches?.length) return json({ ok: false, error: 'matches 必须是数组' }, 400)
+
+    let snap = null
+    try {
+      const obj = await env.DATA_R2.get('snapshot.json')
+      if (obj?.body) snap = JSON.parse(await new Response(obj.body).text())
+    } catch (err) { console.error('[patch] read snapshot failed:', err?.message) }
+    if (!snap?.leagues?.length) return json({ ok: false, error: '快照不存在' }, 400)
+
+    const byId = new Map()
+    for (const m of matches) {
+      if (m?.id) byId.set(String(m.id), m)
+    }
+    const applyPatch = (root) => {
+      let n = 0
+      let live = false
+      for (const lg of root.leagues || []) {
+        for (const f of lg.fixtures || []) {
+          const m = byId.get(String(f.id))
+          if (!m) continue
+          const hs = m.home?.score
+          const as = m.away?.score
+          if (typeof hs === 'number') f.home.score = hs
+          if (typeof as === 'number') f.away.score = as
+          if (m.finished) f.status = 'post'
+          else if (m.status === 'in' || hs != null) f.status = 'in'
+          if (m.statusText) f.statusText = m.statusText
+          if (m.clock) f.clock = m.clock
+          if (hs != null || as != null) {
+            if (f.status === 'post') {
+              if (hs > as) { f.home.win = true; f.away.win = false }
+              else if (as > hs) { f.home.win = false; f.away.win = true }
+              else { f.home.win = false; f.away.win = false }
+            } else {
+              live = true
+            }
+          }
+          n++
+        }
+      }
+      return { n, live }
+    }
+
+    const r = applyPatch(snap)
+    if (!r.n) return json({ ok: true, patched: 0 })
+    snap.generatedAt = new Date().toISOString()
+
+    // 页面实际读的是 lite 版，必须一起改，否则刷新了也看不到
+    let lite = null
+    try {
+      const obj = await env.DATA_R2.get('snapshot-lite.json')
+      if (obj?.body) lite = JSON.parse(await new Response(obj.body).text())
+    } catch { /* 没有 lite 就跳过 */ }
+    const litePatched = lite ? applyPatch(lite) : { n: 0 }
+    if (lite) lite.generatedAt = snap.generatedAt
+
+    try {
+      await env.DATA_R2.put('snapshot.json', JSON.stringify(snap), { httpMetadata: { contentType: 'application/json' } })
+      if (lite) await env.DATA_R2.put('snapshot-lite.json', JSON.stringify(lite), { httpMetadata: { contentType: 'application/json' } })
+    } catch (err) {
+      return json({ ok: false, error: `写 R2 失败: ${err?.message}` }, 500)
+    }
+    return json({
+      ok: true, patched: r.n, litePatched: litePatched.n, touchedLive: r.live,
+      generatedAt: snap.generatedAt,
+    })
+  }
   if (url.pathname === '/api/admin/push-snapshot' && method === 'POST') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     if (!env.DATA_R2) return json({ ok: false, error: 'R2 未绑定' }, 400)

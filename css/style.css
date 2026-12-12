@@ -72,7 +72,7 @@
   --var: #8e44ad;                      /* 紫罗兰：欧战等次级语义 */
   --chip-live-bg: rgba(200, 54, 95, 0.12);
   --chip-live-ink: #b3294f;
-  --of-grad: linear-gradient(90deg, var(--brand), var(--live)); /* 蓝→酒红渐变（导航发丝线/强调条） */
+  --of-grad: linear-gradient(90deg, var(--brand-soft), var(--live)); /* 蓝→酒红渐变（导航发丝线/强调条） */
   --hero-scrim-1: #15213a;             /* hero 图左缘压暗 */
   --hero-scrim-2: #1d2a44;             /* hero 图右缘压暗（文字区） */
   --hero-glass: rgba(9, 19, 42, 0.68); /* hero 玻璃胶囊底 */
@@ -90,7 +90,7 @@
   --inv-text: var(--card);
 
   /* ---- 焦点环 ---- */
-  --focus: var(--brand);
+  --focus: var(--brand-soft);
 
   /* ---- 圆角 4 档 + 胶囊 ---- */
   --r-1: 8px;
@@ -236,7 +236,7 @@ html[data-theme="dark"] {
 
   --inv: #f0f4f8;
   --inv-text: #0f131a;
-  --focus: var(--brand);
+  --focus: var(--brand-soft);
 
   --sh-1: 0 1px 3px rgba(0, 0, 0, 0.35);
   --sh-2: 0 6px 16px -8px rgba(0, 0, 0, 0.6);
@@ -372,7 +372,7 @@ button { cursor: pointer; }
   inset-inline: 0;
   bottom: -1px;
   height: 1px;
-  background: linear-gradient(90deg, var(--brand), var(--live), transparent 85%);
+  background: linear-gradient(90deg, var(--brand-soft), var(--live), transparent 85%);
   pointer-events: none;
 }
 .topbar-inner {
@@ -452,7 +452,7 @@ button { cursor: pointer; }
   bottom: 0;
   height: 2px;
   border-radius: 2px 2px 0 0;
-  background: var(--brand);
+  background: var(--brand-soft);
   transform: scaleX(0);
   transform-origin: center;
   transition: transform var(--dur-3) var(--ease-out);
@@ -511,8 +511,8 @@ button { cursor: pointer; }
 .search-input:focus {
   outline: none;
   background: var(--card);
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
+  border-color: var(--brand-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-soft) 16%, transparent);
 }
 .global-search:focus-within .search-icon { color: var(--brand-text); }
 .search-input::-webkit-search-cancel-button { display: none; }
@@ -949,7 +949,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--tab-color, var(--brand));
+  background: var(--tab-color, var(--brand-soft));
   flex: none;
 }
 .tab-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1131,8 +1131,8 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
 .md-chip:hover { background: var(--surface-2); color: var(--ink); }
 .md-chip.no-match { opacity: 0.55; }
 .md-chip.active {
-  background: var(--brand);
-  border-color: var(--brand);
+  background: var(--brand-soft);
+  border-color: var(--brand-soft);
   color: var(--on-brand);
 }
 .md-top { font-size: var(--fs-10); font-weight: var(--fw-medium); opacity: 0.85; }
@@ -1171,7 +1171,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
   font-size: var(--fs-12);
   cursor: pointer;
 }
-.date-picker:focus { outline: none; border-color: var(--brand); }
+.date-picker:focus { outline: none; border-color: var(--brand-soft); }
 .today-btn {
   height: 32px;
   border: 1px solid var(--line);
@@ -1215,7 +1215,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
   font-weight: var(--fw-semibold);
   transition: background var(--dur-2) var(--ease-out);
 }
-.empty-cta:hover { background: color-mix(in srgb, var(--brand) 14%, transparent); }
+.empty-cta:hover { background: color-mix(in srgb, var(--brand-soft) 14%, transparent); }
 .skeleton-card {
   height: 68px;
   border-bottom: 1px solid var(--line-soft);
@@ -1270,7 +1270,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
   top: 0;
   bottom: 0;
   width: 2px;
-  background: var(--match-accent, var(--brand));
+  background: var(--match-accent, var(--brand-soft));
   opacity: 0;
   transition: opacity var(--dur-2) var(--ease-out);
 }
@@ -1632,7 +1632,7 @@ html[data-theme="dark"] .platform-chip.tw { color: #7dd3fc; }
   overflow: hidden;
   background: var(--surface-3);
 }
-.mstat-bar-home { background: var(--brand); transition: width var(--dur-4) var(--ease-out); }
+.mstat-bar-home { background: var(--brand-soft); transition: width var(--dur-4) var(--ease-out); }
 .mstat-bar-away { background: var(--ink-2); transition: width var(--dur-4) var(--ease-out); }
 
 .match-extra-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
@@ -1832,7 +1832,7 @@ html[data-theme="dark"] .rank-badge.zone-playoff { background: rgba(180, 83, 9, 
 }
 .legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .legend-swatch { width: 8px; height: 8px; border-radius: 2px; }
-.legend-swatch.zone-ucl { background: var(--brand); }
+.legend-swatch.zone-ucl { background: var(--brand-soft); }
 .legend-swatch.zone-uclq { background: #0e7490; }
 .legend-swatch.zone-uel { background: var(--warn); }
 .legend-swatch.zone-uecl { background: #0f766e; }
@@ -1956,9 +1956,9 @@ html[data-theme="dark"] .rank-badge.zone-playoff { background: rgba(180, 83, 9, 
 }
 .team-filter:focus {
   outline: none;
-  border-color: var(--brand);
+  border-color: var(--brand-soft);
   background: var(--card);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-soft) 16%, transparent);
 }
 .team-list { padding: 2px var(--sp-2) var(--sp-2); max-height: 380px; overflow-y: auto; }
 .team-item {
@@ -2143,7 +2143,7 @@ html[data-theme="dark"] .rank-badge.zone-playoff { background: rgba(180, 83, 9, 
   bottom: -1px;
   height: 2px;
   border-radius: 2px 2px 0 0;
-  background: var(--brand);
+  background: var(--brand-soft);
   transform: scaleX(0);
   transition: transform var(--dur-3) var(--ease-out);
 }
@@ -2171,8 +2171,8 @@ html[data-theme="dark"] .rank-badge.zone-playoff { background: rgba(180, 83, 9, 
 }
 .player-search:focus {
   outline: none;
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
+  border-color: var(--brand-soft);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-soft) 16%, transparent);
 }
 .pos-filters { display: flex; gap: 6px; flex-wrap: wrap; }
 .pos-btn {
@@ -2353,7 +2353,7 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--brand);
+  background: var(--brand-soft);
   color: var(--on-brand);
   font-size: var(--fs-12);
   font-weight: var(--fw-bold);
@@ -2444,7 +2444,7 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
   font-weight: var(--fw-medium);
   transition: background var(--dur-2) var(--ease-out);
 }
-.team-manage-btn:hover { background: color-mix(in srgb, var(--brand) 14%, transparent); }
+.team-manage-btn:hover { background: color-mix(in srgb, var(--brand-soft) 14%, transparent); }
 .drawer-head-actions { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
 .drawer-fav-btn {
   height: 32px;
@@ -2682,9 +2682,9 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
 }
 .form-field input:focus {
   outline: none;
-  border-color: var(--brand);
+  border-color: var(--brand-soft);
   background: var(--card);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-soft) 16%, transparent);
 }
 .pw-wrap { position: relative; }
 .pw-wrap input { padding-right: 54px; }
@@ -2785,7 +2785,7 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
 }
 .picker-search:focus {
   outline: none;
-  border-color: var(--brand);
+  border-color: var(--brand-soft);
   background: var(--card);
 }
 /* ---- Telegram 推送绑定弹窗 ---- */
@@ -3521,4 +3521,17 @@ html.tma .fav-card-head,
 html.tma .fav-card-foot,
 html.tma .matchday-strip {
   -webkit-touch-callout: none;
+}
+
+/* 深链定位到的那场比赛：短暂高亮，帮用户一眼找到 */
+.match.match-flash {
+  animation: match-flash 2.6s var(--ease-out) 1;
+}
+@keyframes match-flash {
+  0%   { background: color-mix(in srgb, var(--brand) 20%, var(--card)); }
+  60%  { background: color-mix(in srgb, var(--brand) 11%, var(--card)); }
+  100% { background: var(--card); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .match.match-flash { animation: none; box-shadow: inset 0 0 0 2px var(--brand); }
 }

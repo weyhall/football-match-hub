@@ -331,6 +331,7 @@
     mobileTab: 'fixtures', // 'fixtures' | 'standings' | 'watch' | 'teams' | 'fav'
     watchRegion: 'cn', // 'cn' | 'tw' | 'euus'
     expandedMatches: new Set(),
+    pendingMatchId: null, // 深链 /?m=<id> 待定位的比赛
     teamFilter: '',
     drawer: {
       open: false,
@@ -1171,6 +1172,44 @@
     }
     const vw = p.get('view')
     if (vw === 'recent' || vw === 'day') state.view = vw
+
+    // 深链：来自 Telegram 推送的「看直播/详情」→ /?m=<matchId>
+    // 记录目标比赛，等快照加载完再定位（此时还没有数据，不能直接查）
+    const mid = p.get('m')
+    if (mid && /^\d{3,20}$/.test(mid)) state.pendingMatchId = mid
+  }
+
+  /* 深链定位：按 matchId 找到联赛/日期，展开该场赛况并滚动高亮。
+     推送的链接在赛后才点也不该白屏，所以跨批次全快照搜索。 */
+  function focusMatchById(matchId) {
+    const id = String(matchId)
+    let hit = null
+    for (const l of state.snapshot?.leagues || []) {
+      for (const f of l.fixtures || []) {
+        if (String(f.id) === id) { hit = { league: l.code, fixture: f }; break }
+      }
+      if (hit) break
+    }
+    if (!hit) return false
+
+    state.league = hit.league
+    state.view = 'day'
+    state.date = dateInTz(hit.fixture.ko, state.tz)
+    state.expandedMatches.add(hit.fixture.id)
+
+    renderTabs()
+    renderAll()
+    syncUrl()
+
+    // 等 DOM 落定再滚动，否则新渲染的卡片还没进文档流
+    requestAnimationFrame(() => {
+      const card = els.fixtures?.querySelector(`.match[data-match-id="${CSS.escape(String(hit.fixture.id))}"]`)
+      if (!card) return
+      try { card.scrollIntoView({ block: 'center', behavior: 'smooth' }) } catch (_) { card.scrollIntoView() }
+      card.classList.add('match-flash')
+      setTimeout(() => card.classList.remove('match-flash'), 2600)
+    })
+    return true
   }
 
   function syncUrl() {
@@ -3957,6 +3996,16 @@
     renderTabs()
     renderAll()
     syncDockUI(state.league === 'fav' ? 'fav' : 'fixtures', true)
+
+    // 深链：/?m=<id> 来自 Telegram 推送，定位到那场比赛并展开赛况
+    if (state.pendingMatchId) {
+      const mid = state.pendingMatchId
+      state.pendingMatchId = null
+      if (!focusMatchById(mid)) {
+        showToast('这场比赛不在当前数据范围内')
+      }
+    }
+
     bind()
     setupDrawerDrag()
     updateBadge()
