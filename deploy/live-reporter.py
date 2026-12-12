@@ -56,6 +56,38 @@ def parse_score(side):
         return None
 
 
+def normalize_details(details):
+    """ESPN comp.details -> 事件列表（进球/点球/乌龙/红黄牌），供推送渲染球员与判罚"""
+    out = []
+    for d in details or []:
+        if not (d.get('scoringPlay') or d.get('redCard') or d.get('yellowCard')):
+            continue
+        typ = str((d.get('type') or {}).get('text') or '').lower()
+        if d.get('ownGoal'):
+            kind = 'og'
+        elif d.get('penaltyKick') and d.get('scoringPlay'):
+            kind = 'pen'
+        elif d.get('scoringPlay'):
+            kind = 'goal'
+        elif d.get('redCard'):
+            kind = 'yellow-red' if ('second' in typ or 'yellow' in typ) else 'red'
+        else:
+            kind = 'yellow'
+        athletes = d.get('athletesInvolved') or []
+        a = athletes[0] if athletes else {}
+        clk = d.get('clock') or {}
+        out.append({
+            'clock': clk.get('displayValue') or '',
+            'sec': int(clk.get('value') or 0),
+            'kind': kind,
+            'teamId': str((d.get('team') or {}).get('id') or ''),
+            'playerId': str(a.get('id') or ''),
+            'player': a.get('displayName') or a.get('shortName') or '',
+        })
+    out.sort(key=lambda x: x['sec'])
+    return out
+
+
 def parse_ko(ev):
     """比赛开赛时间 -> epoch 毫秒，解析不了返回 None"""
     raw = ev.get('date')
@@ -120,6 +152,10 @@ def collect():
                 'statusText': (ev.get('status') or {}).get('type', {}).get('description') or '',
                 'status': state,
             }
+            # 事件（进球球员/红黄牌）——scoreboard 已带，不必额外请求 summary
+            details = normalize_details(comp.get('details'))
+            if details:
+                item['events'] = details
 
             if state == 'in':
                 live.append(item)

@@ -79,7 +79,8 @@ def normalize_details(details):
         elif d.get('scoringPlay'):
             kind = 'goal'
         elif d.get('redCard'):
-            kind = 'red'
+            typ = str((d.get('type') or {}).get('text') or '').lower()
+            kind = 'yellow-red' if ('second' in typ or 'yellow' in typ) else 'red'
         else:
             kind = 'yellow'
         athletes = d.get('athletesInvolved') or [{}]
@@ -90,6 +91,7 @@ def normalize_details(details):
             'sec': int(clk.get('value') or 0),
             'teamId': str((d.get('team') or {}).get('id') or ''),
             'kind': kind,
+            'playerId': str(a.get('id') or ''),
             'player': a.get('displayName') or a.get('shortName') or '',
         })
     out.sort(key=lambda x: x['sec'])

@@ -1493,6 +1493,7 @@ async function routeApi(request, env, url) {
     const applyPatch = (root) => {
       let n = 0
       let live = false
+      let eventsPatched = 0
       for (const lg of root.leagues || []) {
         for (const f of lg.fixtures || []) {
           const m = byId.get(String(f.id))
@@ -1505,6 +1506,22 @@ async function routeApi(request, env, url) {
           else if (m.status === 'in' || hs != null) f.status = 'in'
           if (m.statusText) f.statusText = m.statusText
           if (m.clock) f.clock = m.clock
+          // 事件（进球球员/红黄牌）：NAS 已从 scoreboard 归一化，直接写进快照，
+          // 让进行中比赛的「关键事件」也能实时更新（原来只有全量刷新才补）
+          if (Array.isArray(m.events) && m.events.length) {
+            f.events = m.events
+              .filter((e) => e?.kind)
+              .map((e) => ({
+                clock: e.clock || '',
+                sec: Number(e.sec || 0),
+                teamId: String(e.teamId || ''),
+                kind: e.kind,
+                playerId: String(e.playerId || ''),
+                player: e.player || '',
+              }))
+              .sort((a, b) => a.sec - b.sec)
+            eventsPatched++
+          }
           if (hs != null || as != null) {
             if (f.status === 'post') {
               if (hs > as) { f.home.win = true; f.away.win = false }
@@ -1517,7 +1534,7 @@ async function routeApi(request, env, url) {
           n++
         }
       }
-      return { n, live }
+      return { n, live, eventsPatched }
     }
 
     const r = applyPatch(snap)
@@ -1541,6 +1558,7 @@ async function routeApi(request, env, url) {
     }
     return json({
       ok: true, patched: r.n, litePatched: litePatched.n, touchedLive: r.live,
+      eventsPatched: r.eventsPatched,
       generatedAt: snap.generatedAt,
     })
   }
@@ -1928,6 +1946,61 @@ function zhMatch(m, idx) {
   }
 }
 
+/* ---------- 事件（进球球员 / 红黄牌）----------
+   快照的 roster 里有每名球员的 id/name/dob，player-zh 以「英文名|生日」为键，
+   两边一拼就能得到 playerId -> 中文名，比只用英文名匹配可靠得多。 */
+const EV_ICON = { goal: '⚽', pen: '⚽', og: '⚽', red: '🟥', 'yellow-red': '🟥', yellow: '🟨', 'pen-miss': '❌' }
+const EV_TAG = { pen: '点球', og: '乌龙', red: '红牌', 'yellow-red': '两黄变红', yellow: '黄牌', goal: '' }
+const EV_SCORING = new Set(['goal', 'pen', 'og'])
+
+function buildPlayerZhIndex(snap, zhJson) {
+  const raw = zhJson?.names || {}
+  const zhOf = (name, dob) => {
+    const hit = raw[`${name}|${dob || ''}`]
+    const z = hit?.zh ? String(hit.zh).replace(/\s*\([^)]*\)$/, '').trim() : ''
+    return z || ''
+  }
+  const byId = new Map()
+  const byName = new Map()
+  for (const lg of snap?.leagues || []) {
+    for (const t of lg.teams || []) {
+      for (const p of t.roster || []) {
+        const name = p?.name || p?.fullName
+        if (!name) continue
+        const z = zhOf(name, p.dob)
+        if (!z) continue
+        if (p.id && !byId.has(String(p.id))) byId.set(String(p.id), z)
+        const k = String(name).trim().toLowerCase()
+        if (!byName.has(k)) byName.set(k, z)
+      }
+    }
+  }
+  // 兜底：没进 roster 的球员，按英文名匹配
+  for (const [k, v] of Object.entries(raw)) {
+    const en = k.split('|')[0]?.trim().toLowerCase()
+    const z = String(v?.zh || '').replace(/\s*\([^)]*\)$/, '').trim()
+    if (en && z && !byName.has(en)) byName.set(en, z)
+  }
+  return { byId, byName }
+}
+
+function evPlayerZh(ev, pIdx) {
+  const fromId = ev?.playerId ? pIdx?.byId?.get(String(ev.playerId)) : ''
+  const fromName = pIdx?.byName?.get(String(ev?.player || '').trim().toLowerCase())
+  return fromId || fromName || ev?.player || '未知球员'
+}
+
+/* 一条事件渲染成一行：⚽ 45'+4' 拉菲尼亚（点球） */
+function evLine(ev, pIdx) {
+  if (!ev) return ''
+  const tag = EV_TAG[ev.kind] || ''
+  const icon = EV_ICON[ev.kind] || '⚽'
+  return `${icon} ${ev.clock || '—'} ${evPlayerZh(ev, pIdx)}${tag ? `（${tag}）` : ''}`
+}
+
+const evKeyOf = (ev) => `${ev?.kind || ''}|${ev?.sec || ev?.clock || ''}|${ev?.playerId || ev?.player || ''}`
+
+
 /* 关注球队清单文本 */
 async function tgFavsText(env, chatId) {
   const userKey = await tgGetUserKey(env, chatId)
@@ -2222,10 +2295,19 @@ async function tgPushLiveBatch(env, matches) {
   if (!env.TG_BOT_TOKEN) return { skipped: 'no bot token' }
 
   // 0) 先建立中文名索引（队名/联赛名），失败就保持英文，不影响推送
+  // 0) 中文名索引：联赛/队名 + 球员（roster 的 id+dob 对齐 player-zh，比只靠英文名可靠）
   let zhIdx = null
+  let pIdx = null
   try {
     const snap = await tgLoadSnapshot(env)
-    if (snap?.leagues?.length) zhIdx = buildZhIndex(snap)
+    if (snap?.leagues?.length) {
+      zhIdx = buildZhIndex(snap)
+      try {
+        const zhObj = await env.DATA_R2.get('player-zh.json')
+        const zhJson = zhObj?.body ? JSON.parse(await new Response(zhObj.body).text()) : null
+        pIdx = buildPlayerZhIndex(snap, zhJson)
+      } catch (err) { console.error('[live] player zh index failed:', err?.message) }
+    }
   } catch (err) { console.error('[live] zh index failed:', err?.message) }
   const localized = (Array.isArray(matches) ? matches : []).map((m) => zhMatch(m, zhIdx))
 
@@ -2242,11 +2324,24 @@ async function tgPushLiveBatch(env, matches) {
   } catch (err) { console.error('[live] list chats failed:', err?.message) }
   if (!chats.length) return { pushed: 0, chats: 0 }
 
-  // 2) 找真正有比分变化的比赛（先算一次，避免每个 chat 重复判断）
+  // 2) 找出需要推送的比赛：比分变化 或 出现新事件（红黄牌不改比分，必须单独判断）
   const changed = []
   for (const m of localized) {
     if (!m?.id || m.home?.score == null || m.away?.score == null) continue
     const sig = `${m.home.score}-${m.away.score}`
+    const evAll = Array.isArray(m.events) ? m.events.filter((e) => e?.kind) : []
+    const evKeys = evAll.map(evKeyOf)
+    const key = `tg:live:${m.id}`
+    let prev = null
+    try { prev = JSON.parse((await env.USERS_KV.get(key)) || 'null') } catch { /* ignore */ }
+
+    const prevEv = new Set(Array.isArray(prev?.ev) ? prev.ev : [])
+    const fresh = evAll.filter((_, i) => !prevEv.has(evKeys[i]))
+    const firstTime = !prev
+    const scoreChanged = prev?.sig !== sig
+    // 事件为空时不覆盖已记录的事件，避免上游抖动导致同一张牌重复推
+    const storeEv = evKeys.length ? evKeys : (Array.isArray(prev?.ev) ? prev.ev : [])
+    const stamp = { sig, ev: storeEv, at: Date.now() }
 
     // 完场：单独用一个键去重，保证即便最终比分和最后一次实时比分相同，
     // 也一定补一条「🏁 完场」收尾消息（否则用户永远停留在最后一个进球的通知）
@@ -2254,18 +2349,24 @@ async function tgPushLiveBatch(env, matches) {
       const ftKey = `tg:live:${m.id}:ft`
       if (await env.USERS_KV.get(ftKey)) continue
       await env.USERS_KV.put(ftKey, '1', { expirationTtl: 7 * 86400 })
-      await env.USERS_KV.put(`tg:live:${m.id}`, JSON.stringify({ sig, at: Date.now() }), { expirationTtl: 6 * 3600 })
-      changed.push({ ...m, sig })
+      await env.USERS_KV.put(key, JSON.stringify(stamp), { expirationTtl: 6 * 3600 })
+      // 完场战报：带上最近关键事件（积分/牌面），让收尾消息也有信息量
+      changed.push({ ...m, sig, evAll, fresh: evAll.slice(-10), finished: true })
       continue
     }
 
-    const key = `tg:live:${m.id}`
-    let prev = null
-    try { prev = JSON.parse((await env.USERS_KV.get(key)) || 'null') } catch { /* ignore */ }
-    if (prev?.sig === sig) continue          // 比分没变
-    await env.USERS_KV.put(key, JSON.stringify({ sig, at: Date.now() }), { expirationTtl: 6 * 3600 })
-    if (!prev && m.home.score === 0 && m.away.score === 0) continue  // 开场 0:0 不打扰
-    changed.push({ ...m, sig })
+    const hasNews = scoreChanged || fresh.length > 0
+    if (!hasNews) continue
+    await env.USERS_KV.put(key, JSON.stringify(stamp), { expirationTtl: 6 * 3600 })
+    // 首次见到 0:0 且无事件 → 不打扰
+    if (firstTime && !fresh.length && m.home.score === 0 && m.away.score === 0) continue
+    changed.push({
+      ...m, sig, evAll,
+      // 首次见到某场（例如中途关注的比赛）回顾全部关键事件（最多 8 条）；
+      // 之后只列这次新增的事件，避免重复刷屏
+      fresh: firstTime ? evAll.slice(-8) : fresh,
+      firstTime,
+    })
   }
   if (!changed.length) return { pushed: 0, chats: chats.length, changed: 0 }
 
@@ -2292,6 +2393,25 @@ async function tgPushLiveBatch(env, matches) {
       const hs = m.home.score
       const as = m.away.score
       const lead = hs === as ? '比分持平' : (hs > as ? `${m.home.name} 领先` : `${m.away.name} 领先`)
+
+      // 事件行：⚽ 45'+4' 拉菲尼亚（巴塞罗那，点球） / 🟨 45' 拉法·罗德里格斯（马拉加）
+      const teamName = (tid) => {
+        const t = String(tid || '')
+        if (t && t === homeId) return m.home.name
+        if (t && t === awayId) return m.away.name
+        return ''
+      }
+      const showEv = (m.fresh || []).slice(0, 8)
+      const evLines = showEv.map((ev) => {
+        const icon = EV_ICON[ev.kind] || '⚽'
+        const tag = EV_TAG[ev.kind] || ''
+        const who = String(evPlayerZh(ev, pIdx)).replace(/[_*`\[\]\\]/g, '')
+        const tn = teamName(ev.teamId).replace(/[_*`\[\]\\]/g, '')
+        const paren = [tn, tag].filter(Boolean).join('，')
+        return `${icon} ${ev.clock || '—'} ${who}${paren ? `（${paren}）` : ''}`
+      })
+      if ((m.fresh || []).length > showEv.length) evLines.push(`…共 ${m.fresh.length} 条事件，详情见下方链接`)
+
       let head, tail
       if (m.finished) {
         head = `🏁 *${m.league || m.leagueCode}* · 完场`
@@ -2303,6 +2423,7 @@ async function tgPushLiveBatch(env, matches) {
       const text = [
         head,
         `**${m.home.name} ${hs} : ${as} ${m.away.name}**`,
+        ...(evLines.length ? [(m.firstTime && !m.finished ? '本场已发生：' : (m.finished ? '关键事件：' : '')), ...evLines].filter(Boolean) : []),
         tail,
         `👉 [看直播/详情](https://sport.1007.us.ci/?m=${encodeURIComponent(m.id)})`,
       ].join('\n')
@@ -2413,9 +2534,23 @@ async function tgRunTick(env) {
     const statusTxt = /half|HT/i.test(f.statusText || '') ? '中场休息' : '进行中'
     const opponent = sideName(f, favTeam)
     const lead = hs === as ? '比分持平' : (hs > as ? `${f.home.name} 领先` : `${f.away.name} 领先`)
+    // 快照里已归一化的事件（含球员/红黄牌），取最近的几条做补充
+    const tid = new Map([[String(f.home.id), f.home.name], [String(f.away.id), f.away.name]])
+    const evLines = (Array.isArray(f.events) ? f.events : [])
+      .filter((e) => e?.kind && e.kind !== 'pen-miss')
+      .slice(-5)
+      .map((ev) => {
+        const icon = EV_ICON[ev.kind] || '⚽'
+        const tag = EV_TAG[ev.kind] || ''
+        const who = String(evPlayerZh(ev, null)).replace(/[_*`\[\]\\]/g, '')
+        const tn = String(tid.get(String(ev.teamId)) || '').replace(/[_*`\[\]\\]/g, '')
+        const paren = [tn, tag].filter(Boolean).join('，')
+        return `${icon} ${ev.clock || '—'} ${who}${paren ? `（${paren}）` : ''}`
+      })
     const text = [
       `🔴 *${lg.name}* · ${statusTxt} ${clock}`.trim(),
       `**${f.home.name} ${hs} : ${as} ${f.away.name}**`,
+      ...evLines,
       `${lead}｜关注：${favTeam.name}（对手 ${opponent}）`,
       `👉 [看直播/详情](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
     ].join('\n')
