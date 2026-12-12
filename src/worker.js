@@ -1554,7 +1554,10 @@ async function routeApi(request, env, url) {
     if (body.lite) {
       await env.DATA_R2.put('snapshot-lite.json', JSON.stringify(body.lite), { httpMetadata: { contentType: 'application/json' } })
     }
-    await env.DATA_R2.put('player-zh.json', JSON.stringify(body.playerZh || {}), { httpMetadata: { contentType: 'application/json' } })
+    // playerZh 是可选的：不传就保留 R2 里现有的，避免被空对象覆盖清空
+    if (body.playerZh && Object.keys(body.playerZh).length) {
+      await env.DATA_R2.put('player-zh.json', JSON.stringify(body.playerZh), { httpMetadata: { contentType: 'application/json' } })
+    }
     return json({ ok: true, bytes: payload.length, generatedAt: body.snapshot.generatedAt })
   }
   if (url.pathname === '/api/admin/migrate-kv' && method === 'POST') {
