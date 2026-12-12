@@ -1792,6 +1792,62 @@ async function tgLoadSnapshot(env) {
   } catch { return null }
 }
 
+/* ESPN 的英文状态 → 中文（statusText 形如 "First Half"、"Halftime"、"Extra Time"） */
+function liveStatusZh(statusText) {
+  const s = String(statusText || '').toLowerCase()
+  if (!s) return '进行中'
+  if (/penalt/.test(s)) return '点球大战'
+  if (/extra|overtime|et\b/.test(s)) return '加时赛'
+  if (/half.?time|halftime|^ht$|中场/.test(s)) return '中场休息'
+  if (/first.?half|1st/.test(s)) return '上半场'
+  if (/second.?half|2nd/.test(s)) return '下半场'
+  if (/suspend|delay|interrupt/.test(s)) return '比赛中断'
+  if (/full.?time|^ft$/.test(s)) return '完场'
+  return '进行中'
+}
+
+/* ---------- 实时推送的中文化 ----------
+   NAS 抓的是 ESPN 原始数据，队名/联赛名都是英文（"Arsenal"、"Premier League"），
+   而快照里同时存了中文名（name=阿森纳, en=Arsenal）和联赛中文名。
+   这里用 leagueCode + teamId 建索引，把上报数据翻译成中文。
+   快照拿不到就原样返回，保证推送不因翻译失败而中断。 */
+function buildZhIndex(snap) {
+  const leagueZh = new Map()   // code -> 中文联赛名
+  const teamZh = new Map()     // `<code>:<teamId>` -> 中文队名
+  const teamZhById = new Map() // teamId -> 中文队名（跨联赛兜底，同一队 id 在 ESPN 是全局的）
+  for (const lg of snap?.leagues || []) {
+    if (lg?.code && lg?.name) leagueZh.set(lg.code, lg.name)
+    for (const t of lg?.teams || []) {
+      if (!t?.id) continue
+      const zh = t.name
+      if (!zh) continue
+      teamZh.set(`${lg.code}:${t.id}`, zh)
+      if (!teamZhById.has(String(t.id))) teamZhById.set(String(t.id), zh)
+    }
+  }
+  return { leagueZh, teamZh, teamZhById }
+}
+
+/* 把一条上报比赛翻成中文；缺失时回退英文原名 */
+function zhMatch(m, idx) {
+  if (!idx) return m
+  const lgZh = idx.leagueZh.get(m.leagueCode) || null
+  const pickTeam = (side) => {
+    const id = String(side?.id ?? '')
+    return (
+      idx.teamZh.get(`${m.leagueCode}:${id}`) ||
+      idx.teamZhById.get(id) ||
+      side?.name || ''
+    )
+  }
+  return {
+    ...m,
+    league: lgZh || m.league || m.leagueCode,
+    home: { ...m.home, name: pickTeam(m.home) },
+    away: { ...m.away, name: pickTeam(m.away) },
+  }
+}
+
 /* 关注球队清单文本 */
 async function tgFavsText(env, chatId) {
   const userKey = await tgGetUserKey(env, chatId)
@@ -2084,6 +2140,15 @@ async function tgHandleWebhook(request, env, url) {
    只有比分变化才推；每个 chat 只看自己关注的球队 */
 async function tgPushLiveBatch(env, matches) {
   if (!env.TG_BOT_TOKEN) return { skipped: 'no bot token' }
+
+  // 0) 先建立中文名索引（队名/联赛名），失败就保持英文，不影响推送
+  let zhIdx = null
+  try {
+    const snap = await tgLoadSnapshot(env)
+    if (snap?.leagues?.length) zhIdx = buildZhIndex(snap)
+  } catch (err) { console.error('[live] zh index failed:', err?.message) }
+  const localized = (Array.isArray(matches) ? matches : []).map((m) => zhMatch(m, zhIdx))
+
   // 1) 绑定的 chat
   const chats = []
   try {
@@ -2099,7 +2164,7 @@ async function tgPushLiveBatch(env, matches) {
 
   // 2) 找真正有比分变化的比赛（先算一次，避免每个 chat 重复判断）
   const changed = []
-  for (const m of matches) {
+  for (const m of localized) {
     if (!m?.id || m.home?.score == null || m.away?.score == null) continue
     const sig = `${m.home.score}-${m.away.score}`
 
@@ -2152,8 +2217,7 @@ async function tgPushLiveBatch(env, matches) {
         head = `🏁 *${m.league || m.leagueCode}* · 完场`
         tail = `赛果：${hs === as ? '平局' : (hs > as ? `${m.home.name} 胜` : `${m.away.name} 胜`)}｜关注：${favName}`
       } else {
-        const statusTxt = /half|HT|中场/i.test(m.statusText || '') ? '中场休息' : '进行中'
-        head = `🔴 *${m.league || m.leagueCode}* · ${statusTxt} ${clock}`.trim()
+        head = `🔴 *${m.league || m.leagueCode}* · ${liveStatusZh(m.statusText)} ${clock}`.trim()
         tail = `${lead}｜关注：${favName}`
       }
       const text = [
