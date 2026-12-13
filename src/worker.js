@@ -2431,8 +2431,11 @@ async function tgStandingsText(env, chatId, code, page) {
   const shown = rows.slice(0, limit)
   const extraFav = full ? [] : rows.slice(limit).filter((r) => favIds.has(String(r.team.id)))
 
-  /* 表格化对齐：等宽字体下才算得准，TG 默认字体已接近等宽，
-     但中文队名宽度是英文字符 2 倍，所以按「显示宽度」补空格。 */
+  /* 表格化对齐：TG 的消息用等宽字体渲染 ``` 代码块，但中文队名的显示宽度是英文字符的 2 倍，
+     所以必须按「显示宽度」补空格，而不是按字符个数。
+     列宽不能写死：表头是汉字（「场」占 2 格），数据是数字（占 1 格），
+     写死 3/4 会让表头和数据行的列起点错开半格。正确做法是「表头 + 全部数据行」取最大宽度，
+     表头和数据行共用同一套 padding，右边界才真正对齐。 */
   const width = (s) => {
     let w = 0
     for (const ch of String(s)) w += /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(ch) ? 2 : 1
@@ -2443,6 +2446,7 @@ async function tgStandingsText(env, chatId, code, page) {
     const fill = ' '.repeat(Math.max(0, n - cur))
     return right ? fill + s : s + fill
   }
+
   const NAME_W = 16 // 队名可用宽度（中文按 2 算 → 最多 8 个汉字，容得下「门兴格拉德巴赫」）
   const clip = (name) => {
     let out = ''
@@ -2456,13 +2460,41 @@ async function tgStandingsText(env, chatId, code, page) {
     return pad(out, NAME_W)
   }
 
-  const lines = []
-  lines.push(`${pad('#', 3, true)} ${clip('球队')} ${pad('场', 3, true)} ${pad('净', 4, true)} ${pad('分', 4, true)}`)
-  const fmtRow = (r) => {
+  // 表头统一用双字：单字在等宽字体下占 2 格，去右对齐配 3~4 格的数字列必然错半格。
+  // 双字（如「场次」= 4 格）正好填满 4 格宽的列，右边界与数字完全重合。
+  const HEAD = { rank: '排名', team: '球队', played: '场次', gd: '净胜', pts: '积分' }
+  const body = [...shown, ...extraFav]
+  const num = (r, k) => String(r[k] ?? '-')
+  const gdOf = (r) => {
     const gd = String(r.gd ?? (Number(r.gf || 0) - Number(r.ga || 0)))
-    const gdTxt = /^[+-]/.test(gd) ? gd : (Number(gd) > 0 ? `+${gd}` : gd)
-    return `${pad(String(r.rank ?? '-'), 3, true)} ${clip(r.team.name || r.team.en || '?')} ${pad(String(r.played ?? '-'), 3, true)} ${pad(gdTxt, 4, true)} ${pad(String(r.pts ?? '-'), 4, true)}`
+    return /^[+-]/.test(gd) ? gd : (Number(gd) > 0 ? `+${gd}` : gd)
   }
+  // 列宽 = max(表头宽度, 所有数据行宽度)，并向上补齐到偶数：
+  // 奇数宽度会让 2 格宽的汉字表头固定错半格，补成偶数后表头才正好压满整列。
+  const evenUp = (n) => (n % 2 === 0 ? n : n + 1)
+  const colW = {
+    rank: evenUp(Math.max(width(HEAD.rank), ...body.map((r) => width(num(r, 'rank'))))),
+    played: evenUp(Math.max(width(HEAD.played), ...body.map((r) => width(num(r, 'played'))))),
+    gd: evenUp(Math.max(width(HEAD.gd), ...body.map((r) => width(gdOf(r))))),
+    pts: evenUp(Math.max(width(HEAD.pts), ...body.map((r) => width(num(r, 'pts'))))),
+  }
+
+  const fmtRow = (r) => [
+    pad(num(r, 'rank'), colW.rank, true),
+    clip(r.team.name || r.team.en || '?'),
+    pad(num(r, 'played'), colW.played, true),
+    pad(gdOf(r), colW.gd, true),
+    pad(num(r, 'pts'), colW.pts, true),
+  ].join(' ')
+  const headLine = [
+    pad(HEAD.rank, colW.rank, true),
+    clip(HEAD.team),
+    pad(HEAD.played, colW.played, true),
+    pad(HEAD.gd, colW.gd, true),
+    pad(HEAD.pts, colW.pts, true),
+  ].join(' ')
+
+  const lines = [headLine]
   for (const r of shown) lines.push(fmtRow(r))
 
   if (extraFav.length) {
