@@ -2434,13 +2434,13 @@ async function tgResultsText(env, chatId, diag) {
     // 快照过期：已过开赛时间但比分未更新
     if (m.kind === 'stale') {
       const date = new Date(f.ko).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
-      lines.push(`**${date} · ${m.league}**\n${f.home.name} vs ${f.away.name}\n⏳ 比分更新中，稍后刷新即可`)
+      lines.push(`*${date} · ${m.league}*\n${f.home.name} vs ${f.away.name}\n⏳ 比分更新中，稍后刷新即可`)
       lines.push('')
       continue
     }
     const score = `${f.home.score} : ${f.away.score}`
     const date = new Date(f.ko).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
-    lines.push(`**${date} · ${m.league}**\n${f.home.name} ${score} ${f.away.name}`)
+    lines.push(`*${date} · ${m.league}*\n${f.home.name} ${score} ${f.away.name}`)
     try {
       // 优先用快照内置 events（同步时已从 ESPN 抓取并归一化），无需再请求上游
       let events = Array.isArray(f.events) && f.events.length ? f.events : null
@@ -2801,7 +2801,7 @@ async function tgPushLiveBatch(env, matches) {
       }
       const text = [
         head,
-        `**${m.home.name} ${hs} : ${as} ${m.away.name}**`,
+        `*${m.home.name} ${hs} : ${as} ${m.away.name}*`,
         ...(evLines.length ? [(m.firstTime && !m.finished ? '本场已发生：' : (m.finished ? '关键事件：' : '')), ...evLines].filter(Boolean) : []),
         tail,
         `👉 [看直播/详情](https://sport.1007.us.ci/?m=${encodeURIComponent(m.id)})`,
@@ -2864,7 +2864,7 @@ async function tgRunTick(env) {
     const tv = (f.tv || []).slice(0, 3).join(' / ') || '暂无'
     const text = [
       `⚽ *${lg.name}* · 赛前提醒`,
-      `**${favTeam.name}** vs ${sideName(f, favTeam)}`,
+      `*${favTeam.name}* vs ${sideName(f, favTeam)}`,
       `🕐 ${tgBeijingFmt(new Date(f.ko).getTime())} 开赛（约 ${mins} 分钟后）`,
       `📺 直播：${tv}`,
       `👉 [打开球赛一站通](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
@@ -2887,7 +2887,7 @@ async function tgRunTick(env) {
     const evText = evLines.length ? `\n${evLines.join('\n')}` : ''
     const text = [
       `🏁 *${lg.name}* · 赛后战报`,
-      `**${f.home.name} ${f.home.score ?? '-'} : ${f.away.score ?? '-'} ${f.away.name}**`,
+      `*${f.home.name} ${f.home.score ?? '-'} : ${f.away.score ?? '-'} ${f.away.name}*`,
       evText,
       `👉 [查看详情与数据](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
     ].join('\n')
@@ -2928,7 +2928,7 @@ async function tgRunTick(env) {
       })
     const text = [
       `🔴 *${lg.name}* · ${statusTxt} ${clock}`.trim(),
-      `**${f.home.name} ${hs} : ${as} ${f.away.name}**`,
+      `*${f.home.name} ${hs} : ${as} ${f.away.name}*`,
       ...evLines,
       `${lead}｜关注：${favTeam.name}（对手 ${opponent}）`,
       `👉 [看直播/详情](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
