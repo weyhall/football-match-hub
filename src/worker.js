@@ -1666,6 +1666,10 @@ async function routeApi(request, env, url) {
       const r = await tgTeamScheduleText(env, chatId, url.searchParams.get('league'), url.searchParams.get('team'))
       return json({ ok: true, text: r.text })
     }
+    if (which === 'stand') {
+      const r = await tgStandingsText(env, chatId, url.searchParams.get('league') || 'eng.1', url.searchParams.get('page') || 'top')
+      return json({ ok: true, text: r.text })
+    }
     const r = which === 'favs'
       ? await tgFavsText(env, chatId)
       : which === 'results'
@@ -1954,11 +1958,14 @@ async function tgMenuKeyboard(env, chatId) {
         { text: '📅 今日赛程', callback_data: 'menu:today' },
       ],
       [
+        { text: '🏅 积分榜', callback_data: 'stand:menu' },
         { text: '🏆 关注赛果', callback_data: 'menu:results' },
-        { text: liveOff ? '📴 实时比分 · 关' : '📡 实时比分 · 开', callback_data: 'menu:live' },
       ],
       [
+        { text: liveOff ? '📴 实时比分 · 关' : '📡 实时比分 · 开', callback_data: 'menu:live' },
         { text: muted ? '🔇 提醒 · 关' : '🔔 提醒 · 开', callback_data: 'menu:notify' },
+      ],
+      [
         { text: '🧪 测试推送', callback_data: 'menu:test' },
       ],
       [
@@ -2019,6 +2026,7 @@ const TG_HOME_TEXT = '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 
 const TG_COMMANDS = [
   { command: 'start', description: '打开主菜单' },
   { command: 'today', description: '今日关注赛程（含比分）' },
+  { command: 'standings', description: '积分榜（五大联赛 / 欧冠 / 欧联）' },
   { command: 'results', description: '关注球队最近赛果' },
   { command: 'favs', description: '我的关注球队' },
   { command: 'live', description: '实时比分开关（开/关）' },
@@ -2030,7 +2038,8 @@ const TG_COMMANDS = [
 ]
 
 /* 原地编辑消息：点一次菜单就发一条新消息会把聊天刷满，且旧菜单始终可点。
-   优先 editMessageText 把当前这条改掉；失败（超 48h / 内容未变）再退回发新消息。 */
+   优先 editMessageText 把当前这条改掉；失败（超 48h / 内容未变）再退回发新消息。
+   parse_mode 必须和 tgSend 一致（Markdown），否则 `*加粗*` / ``` 代码块会原样露出反引号和星号。 */
 async function tgEditOrSend(env, chatId, messageId, text, replyMarkup) {
   const token = env.TG_BOT_TOKEN
   if (messageId) {
@@ -2042,12 +2051,30 @@ async function tgEditOrSend(env, chatId, messageId, text, replyMarkup) {
           chat_id: chatId,
           message_id: messageId,
           text,
+          parse_mode: 'Markdown',
           ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
         }),
       })
       if (res.ok) return true
       const body = (await res.text().catch(() => '')).slice(0, 200)
       if (/message is not modified/i.test(body)) return true
+      // Markdown 实体解析失败（正文里有未转义字符）：去掉排版重发一次纯文本，保证内容一定送到
+      if (/can't parse entities|can't find end of/i.test(body)) {
+        const plain = text.replace(/[`*_[\]\\]/g, '')
+        const res2 = await fetch(`${TG_API}/bot${token}/editMessageText`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId,
+            message_id: messageId,
+            text: plain,
+            ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+          }),
+        })
+        if (res2.ok) return true
+        console.error('[tg] editMessageText plain retry failed', res2.status, (await res2.text().catch(() => '')).slice(0, 200))
+        return false
+      }
       console.error('[tg] editMessageText failed', res.status, body)
     } catch (err) {
       console.error('[tg] editMessageText threw:', err?.message)
@@ -2321,6 +2348,155 @@ async function tgTeamScheduleText(env, chatId, leagueCode, teamId) {
   }
 }
 
+/* ---- 积分榜 ----
+   数据来自快照的 league.standings（ESPN 已算好排名/场次/胜平负/进失球/积分）。
+   TG 消息宽度有限，一页放不下 20 队 × 完整列，所以拆两种视图：
+   1) 「简表」：前 N 名 + 关注的队，只放 排名/队名/场次/净胜球/积分
+   2) 「全表」：整联赛 20 行，列进一步压缩成 排名 队名 场次 积分
+*/
+const STAND_LEAGUES = ['eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1', 'uefa.champions', 'uefa.europa']
+const STAND_SHORT = { 'eng.1': '英超', 'esp.1': '西甲', 'ita.1': '意甲', 'ger.1': '德甲', 'fra.1': '法甲', 'uefa.champions': '欧冠', 'uefa.europa': '欧联' }
+/* 满页显示条数：国内联赛 20 队一屏塞得下 10 行 + 分隔，欧战 36 队只放前 12 */
+const STAND_PAGE = { 'uefa.champions': 12, 'uefa.europa': 12 }
+const STAND_DEFAULT_PAGE = 10
+
+/* 联赛选择页：7 个赛事按钮 + 返回 */
+function tgStandMenuKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '🏴 英超', callback_data: 'stand:eng.1' },
+        { text: '🇪🇸 西甲', callback_data: 'stand:esp.1' },
+      ],
+      [
+        { text: '🇮🇹 意甲', callback_data: 'stand:ita.1' },
+        { text: '🇩🇪 德甲', callback_data: 'stand:ger.1' },
+      ],
+      [
+        { text: '🇫🇷 法甲', callback_data: 'stand:fra.1' },
+        { text: '⭐ 欧冠', callback_data: 'stand:uefa.champions' },
+      ],
+      [
+        { text: '🥈 欧联', callback_data: 'stand:uefa.europa' },
+        { text: '◀ 返回菜单', callback_data: 'menu:home' },
+      ],
+    ],
+  }
+}
+
+/* 单联赛的收尾按钮：切换联赛（横向）+ 看我关注的队 + 返回 */
+function tgStandKeyboard(code, page) {
+  const idx = STAND_LEAGUES.indexOf(code)
+  const prev = STAND_LEAGUES[(idx + STAND_LEAGUES.length - 1) % STAND_LEAGUES.length]
+  const next = STAND_LEAGUES[(idx + 1) % STAND_LEAGUES.length]
+  const rows = [
+    [
+      { text: `◀ ${STAND_SHORT[prev] || prev}`, callback_data: `stand:${prev}` },
+      { text: '🏅 全部赛事', callback_data: 'stand:menu' },
+      { text: `${STAND_SHORT[next] || next} ▶`, callback_data: `stand:${next}` },
+    ],
+  ]
+  // 欧战 36 队分两页，国内联赛一页放得下就不显示翻页
+  if (page === 'top') rows.push([{ text: '📜 查看全部', callback_data: `stand:${code}:all` }])
+  if (page === 'all') rows.push([{ text: '🔟 只看前十', callback_data: `stand:${code}` }])
+  rows.push([{ text: '🌐 打开完整站点', web_app: { url: 'https://sport.1007.us.ci/' } }])
+  return { inline_keyboard: rows }
+}
+
+/* 生成某个联赛的积分榜文本
+   page: undefined/'top' → 前十（+ 关注球队若不在前十则补在末尾）；'all' → 全表 */
+async function tgStandingsText(env, chatId, code, page) {
+  const snap = await tgLoadSnapshot(env)
+  if (!snap?.leagues?.length) return { text: '积分榜数据正在同步，请稍后再试。', menu: false }
+  const lg = snap.leagues.find((x) => x.code === code)
+  if (!lg) return { text: '找不到这个赛事，请重新选择。', menu: false }
+  const st = Array.isArray(lg.standings) ? lg.standings : []
+  if (!st.length) return { text: `${lg.name} 的积分榜暂未提供（赛季可能刚开始）。`, menu: false }
+
+  const rows = st.filter((r) => r && r.team).slice().sort((a, b) => (a.rank || 0) - (b.rank || 0))
+
+  // 我关注的球队 id（只在关注该联赛的队时才补显）
+  const userKey = await tgGetUserKey(env, chatId)
+  let user = null
+  if (userKey) { try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ } }
+  const favIds = new Set()
+  for (const k of user?.favorites || []) {
+    const seg = String(k).split(':')
+    if (seg[0] === code) favIds.add(String(seg[1]))
+  }
+
+  const full = page === 'all'
+  const limit = full ? rows.length : (STAND_PAGE[code] || STAND_DEFAULT_PAGE)
+  // 欧战 36 队：前列外若有关注球队，单独补在「你关注的」小节，避免要翻两页才找到
+  const shown = rows.slice(0, limit)
+  const extraFav = full ? [] : rows.slice(limit).filter((r) => favIds.has(String(r.team.id)))
+
+  /* 表格化对齐：等宽字体下才算得准，TG 默认字体已接近等宽，
+     但中文队名宽度是英文字符 2 倍，所以按「显示宽度」补空格。 */
+  const width = (s) => {
+    let w = 0
+    for (const ch of String(s)) w += /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]/.test(ch) ? 2 : 1
+    return w
+  }
+  const pad = (s, n, right = false) => {
+    const cur = width(s)
+    const fill = ' '.repeat(Math.max(0, n - cur))
+    return right ? fill + s : s + fill
+  }
+  const NAME_W = 16 // 队名可用宽度（中文按 2 算 → 最多 8 个汉字，容得下「门兴格拉德巴赫」）
+  const clip = (name) => {
+    let out = ''
+    let w = 0
+    for (const ch of String(name)) {
+      const cw = width(ch)
+      if (w + cw > NAME_W) break
+      out += ch
+      w += cw
+    }
+    return pad(out, NAME_W)
+  }
+
+  const lines = []
+  lines.push(`${pad('#', 3, true)} ${clip('球队')} ${pad('场', 3, true)} ${pad('净', 4, true)} ${pad('分', 4, true)}`)
+  const fmtRow = (r) => {
+    const gd = String(r.gd ?? (Number(r.gf || 0) - Number(r.ga || 0)))
+    const gdTxt = /^[+-]/.test(gd) ? gd : (Number(gd) > 0 ? `+${gd}` : gd)
+    return `${pad(String(r.rank ?? '-'), 3, true)} ${clip(r.team.name || r.team.en || '?')} ${pad(String(r.played ?? '-'), 3, true)} ${pad(gdTxt, 4, true)} ${pad(String(r.pts ?? '-'), 4, true)}`
+  }
+  for (const r of shown) lines.push(fmtRow(r))
+
+  if (extraFav.length) {
+    lines.push('')
+    lines.push('*你关注的*')
+    for (const r of extraFav) lines.push(fmtRow(r))
+  }
+
+  if (rows.length > shown.length && !full) {
+    lines.push('')
+    lines.push(`…其余 ${rows.length - shown.length} 支见「📜 查看全部」`)
+  }
+
+  // 头部补一句赛事阶段信息，欧战尤其需要（36 队是瑞士轮，前 8 直通淘汰赛）
+  let hint = ''
+  if (code === 'uefa.champions' || code === 'uefa.europa') {
+    hint = `${rows.length} 队瑞士轮 · 前 8 直接进 16 强，9-24 名打附加赛\n`
+  } else {
+    // 各队已赛场次不一定相同（有延期），用范围表述更准确
+    const played = rows.map((r) => Number(r.played || 0))
+    const mn = Math.min(...played)
+    const mx = Math.max(...played)
+    hint = `共 ${rows.length} 队 · 已赛 ${mn === mx ? mn : `${mn}-${mx}`} 轮\n`
+  }
+
+  return {
+    text: `🏅 *${lg.name} 积分榜*\n${hint}\n\`\`\`\n${lines.join('\n')}\n\`\`\``,
+    menu: true,
+    code,
+    page: full ? 'all' : 'top',
+    total: rows.length,
+  }
+}
+
 /* 今日关注赛程（北京时间） */
 async function tgTodayText(env, chatId) {
   const userKey = await tgGetUserKey(env, chatId)
@@ -2525,6 +2701,19 @@ async function tgHandleCallback(env, cb) {
       : tgResultKeyboard()
     return tgEditOrSend(env, chatId, mid, r.text, r.menu ? kb : homeKb)
   }
+  if (data === 'stand:menu') {
+    const text = '🏅 *积分榜*\n\n选择赛事查看排名，五大联赛 + 欧冠、欧联。\n\n欧冠 / 欧联为 36 队瑞士轮，前 8 直通 16 强。'
+    return tgEditOrSend(env, chatId, mid, text, tgStandMenuKeyboard())
+  }
+  if (data.startsWith('stand:')) {
+    // stand:<leagueCode>[:all]
+    const seg = data.split(':')
+    const code = seg[1]
+    const page = seg[2] === 'all' ? 'all' : 'top'
+    if (!code || !STAND_SHORT[code]) return false
+    const r = await tgStandingsText(env, chatId, code, page)
+    return tgEditOrSend(env, chatId, mid, r.text, r.menu ? tgStandKeyboard(code, r.page) : tgStandMenuKeyboard())
+  }
   if (data === 'menu:results') {
     const r = await tgResultsText(env, chatId)
     return tgEditOrSend(env, chatId, mid, r.text, r.menu ? tgResultKeyboard() : homeKb)
@@ -2604,6 +2793,7 @@ async function tgHandleWebhook(request, env, url) {
   const replyMap = {
     '⚽ 我的关注': 'menu:favs',
     '📅 今日赛程': 'menu:today',
+    '🏅 积分榜': 'stand:menu',
     '🏆 关注赛果': 'menu:results',
     '📡 实时比分': 'menu:live',
     '🔔 提醒': 'menu:notify',
@@ -2634,6 +2824,8 @@ async function tgHandleWebhook(request, env, url) {
   // 菜单键里列出的命令，逐个映射到对应的内联按钮逻辑，复用同一套渲染
   const cmdAlias = {
     '/today': 'menu:today',
+    '/standings': 'stand:menu',
+    '/table': 'stand:menu',
     '/results': 'menu:results',
     '/favs': 'menu:favs',
     '/live': 'menu:live',
