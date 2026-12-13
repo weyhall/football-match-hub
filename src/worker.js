@@ -1590,6 +1590,18 @@ async function routeApi(request, env, url) {
     const r = await tgResultsText(env, chatId, diag)
     return json({ ok: true, text: r.text, diag })
   }
+  /* 调试用：只渲染文本不发送，便于核对菜单输出（?s=&chat=&menu=today|favs|results） */
+  if (url.pathname === '/api/tg/debug-text' && method === 'GET') {
+    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    const chatId = url.searchParams.get('chat')
+    const which = url.searchParams.get('menu') || 'today'
+    const r = which === 'favs'
+      ? await tgFavsText(env, chatId)
+      : which === 'results'
+        ? await tgResultsText(env, chatId)
+        : await tgTodayText(env, chatId)
+    return json({ ok: true, text: r.text })
+  }
   if (url.pathname === '/api/tg/unbind' && method === 'POST') {
     const auth = await getAuthedUser(request, env)
     if (!auth) return json({ error: '请先登录' }, 401)
@@ -2032,17 +2044,31 @@ async function tgTodayText(env, chatId) {
   const favIds = new Set()
   for (const k of user?.favorites || []) favIds.add(String(k.split(':')[1]))
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
-  const rows = []
+  const picked = []
   for (const lg of snap.leagues) {
     for (const f of lg.fixtures || []) {
       if (!favIds.has(String(f.home.id)) && !favIds.has(String(f.away.id))) continue
       const d = new Date(f.ko).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
       if (d !== today) continue
-      const t = new Date(f.ko).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
-      const mark = f.status === 'in' ? '🔴 ' : f.status === 'pre' ? '⚪ ' : '✅ '
-      rows.push(`${mark}${t} ${f.home.name} vs ${f.away.name}`)
+      picked.push({ f, lg })
     }
   }
+  // 按开赛时间排序，同一天的场次从早到晚看才顺
+  picked.sort((a, b) => new Date(a.f.ko) - new Date(b.f.ko))
+
+  const rows = picked.map(({ f }) => {
+    const t = new Date(f.ko).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
+    const hs = f.home?.score
+    const as = f.away?.score
+    const hasScore = f.status !== 'pre' && hs != null && as != null
+    if (hasScore) {
+      // 完场/进行中：带比分，足球习惯主队在前
+      const mark = f.status === 'in' ? `🔴 ${f.clock ? `${f.clock} ` : ''}` : '✅ '
+      return `${mark}${t} ${f.home.name} ${hs} : ${as} ${f.away.name}`
+    }
+    const mark = f.status === 'in' ? '🔴 ' : '⚪ '
+    return `${mark}${t} ${f.home.name} vs ${f.away.name}`
+  })
   if (!rows.length) return { text: `📅 *今日（${today}）暂无关注球队的比赛*\n下一场提醒会在开赛前 60 分钟自动推送。`, menu: true }
   return { text: `📅 *关注球队 · 今日赛程（${today}）*\n${rows.join('\n')}`, menu: true }
 }
