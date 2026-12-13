@@ -1373,19 +1373,21 @@ async function routeApi(request, env, url) {
     const r = await tgPushLiveBatch(env, matches)
     return json({ ok: true, ...r })
   }
-  /* 一次性配置：把 bot 菜单按钮指向 Mini App（不暴露 bot token，用 Worker 自己的 secret 调）
-     GET /api/admin/setup-tma?s=<TG_SECRET>&url=<https 地址>            设置默认（所有用户）
-     GET /api/admin/setup-tma?s=<TG_SECRET>&url=...&chat=<chatId>       只设某个 chat */
+  /* 一次性配置：设置 bot 左下角「菜单键」+ 命令列表（不暴露 bot token，用 Worker 自己的 secret 调）
+     GET /api/admin/setup-tma?s=<TG_SECRET>                  → 普通菜单键（点开展开命令列表）
+     GET /api/admin/setup-tma?s=<TG_SECRET>&mode=webapp&url= → 菜单键直接打开 Mini App
+     GET /api/admin/setup-tma?s=<TG_SECRET>&chat=<chatId>     → 只改某个 chat */
   if (url.pathname === '/api/admin/setup-tma' && method === 'GET') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot token 未配置' }, 400)
     const target = url.searchParams.get('url') || 'https://sport.1007.us.ci/'
-    if (!/^https:\/\//.test(target)) return json({ ok: false, error: 'url 必须是 https' }, 400)
+    const mode = url.searchParams.get('mode') || 'commands'
+    if (mode === 'webapp' && !/^https:\/\//.test(target)) return json({ ok: false, error: 'url 必须是 https' }, 400)
     const chat = url.searchParams.get('chat')
 
-    const payload = {
-      menu_button: { type: 'web_app', text: '⚽ 打开球赛一站通', web_app: { url: target } },
-    }
+    const payload = mode === 'webapp'
+      ? { menu_button: { type: 'web_app', text: '⚽ 打开球赛一站通', web_app: { url: target } } }
+      : { menu_button: { type: 'commands' } }
     if (chat) payload.chat_id = Number(chat)
 
     let res
@@ -1401,6 +1403,19 @@ async function routeApi(request, env, url) {
     const body = await res.text()
     if (!res.ok) return json({ ok: false, status: res.status, telegram: body.slice(0, 400) }, 400)
 
+    // 菜单键点开展示的是命令列表，必须一起注册，否则点开是空的
+    let cmdRes = null
+    try {
+      const cres = await fetch(`${TG_API}/bot${env.TG_BOT_TOKEN}/setMyCommands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ commands: TG_COMMANDS }),
+      })
+      cmdRes = { ok: cres.ok, body: (await cres.text()).slice(0, 300) }
+    } catch (err) {
+      cmdRes = { ok: false, error: err?.message }
+    }
+
     // 顺便回读确认
     const verifyUrl = new URL(`${TG_API}/bot${env.TG_BOT_TOKEN}/getChatMenuButton`)
     if (chat) verifyUrl.searchParams.set('chat_id', chat)
@@ -1410,7 +1425,19 @@ async function routeApi(request, env, url) {
       current = await vres.json()
     } catch { /* ignore */ }
 
-    return json({ ok: true, target, chat: chat || 'default', telegram: body, current: current?.result || null })
+    // 回读已注册的命令，确认菜单键点开有内容
+    let commands = null
+    try {
+      const cver = await fetch(`${TG_API}/bot${env.TG_BOT_TOKEN}/getMyCommands`)
+      const cjson = await cver.json()
+      commands = (cjson?.result || []).map((c) => `/${c.command}`)
+    } catch { /* ignore */ }
+
+    return json({
+      ok: true, mode, target: mode === 'webapp' ? target : null,
+      chat: chat || 'default', telegram: body,
+      current: current?.result || null, setMyCommands: cmdRes, commands,
+    })
   }
   /* 诊断 + 自愈：查 webhook 注册情况；带 fix=1 时把 webhook 重置为当前 secret
      GET /api/tg/diag?s=<TG_SECRET>&chat=<chatId>&fix=1
@@ -1912,6 +1939,21 @@ function tgResultKeyboard() {
 
 const TG_HOME_TEXT = '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒\n• 实时比分：进球/红黄牌即时推送\n• 赛后战报：比分 + 进球/红黄牌时间线\n\n点下面按钮查看，或直接打开完整站点。'
 
+/* 左下角「菜单键」点开后展示的命令列表。
+   必须是真正实现了的指令，点一下就有反馈，否则菜单键等于摆设。 */
+const TG_COMMANDS = [
+  { command: 'start', description: '打开主菜单' },
+  { command: 'today', description: '今日关注赛程（含比分）' },
+  { command: 'results', description: '关注球队最近赛果' },
+  { command: 'favs', description: '我的关注球队' },
+  { command: 'live', description: '实时比分开关（开/关）' },
+  { command: 'notify', description: '全部提醒开关（开/关）' },
+  { command: 'site', description: '打开球赛一站通' },
+  { command: 'test', description: '测试推送是否正常' },
+  { command: 'unbind', description: '解绑，停止所有推送' },
+  { command: 'help', description: '使用说明' },
+]
+
 /* 原地编辑消息：点一次菜单就发一条新消息会把聊天刷满，且旧菜单始终可点。
    优先 editMessageText 把当前这条改掉；失败（超 48h / 内容未变）再退回发新消息。 */
 async function tgEditOrSend(env, chatId, messageId, text, replyMarkup) {
@@ -2387,7 +2429,35 @@ async function tgHandleWebhook(request, env, url) {
     await env.USERS_KV.delete(`tg:chat:${chatId}`)
     return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 已解绑，不再推送。', { reply_markup: { remove_keyboard: true } }) })
   }
-  if (cmd === '/help' || cmd === '/start' || cmd === '/menu') {
+  // 菜单键里列出的命令，逐个映射到对应的内联按钮逻辑，复用同一套渲染
+  const cmdAlias = {
+    '/today': 'menu:today',
+    '/results': 'menu:results',
+    '/favs': 'menu:favs',
+    '/live': 'menu:live',
+    '/notify': 'menu:notify',
+    '/test': 'menu:test',
+  }
+  if (cmdAlias[cmd]) {
+    // 文字指令没有 message_id，走发新消息分支
+    return json({ ok: true, replied: await tgHandleCallback(env, { id: 'cmd', message: { chat: { id: chatId } }, data: cmdAlias[cmd] }) })
+  }
+  if (cmd === '/site') {
+    return json({
+      ok: true,
+      replied: await tgSend(env.TG_BOT_TOKEN, chatId, '🌐 *球赛一站通*\n赛程 / 积分 / 直播 / 球队，点下面按钮直接打开。', {
+        reply_markup: { inline_keyboard: [[{ text: '⚽ 打开球赛一站通', web_app: { url: 'https://sport.1007.us.ci/' } }]] },
+      }),
+    })
+  }
+  if (cmd === '/help') {
+    const lines = TG_COMMANDS.map((c) => `/${c.command} — ${c.description}`)
+    return json({
+      ok: true,
+      replied: await tgSend(env.TG_BOT_TOKEN, chatId, `📖 *使用说明*\n\n${lines.join('\n')}\n\n也可以点下方按钮操作。`, { reply_markup: kb }),
+    })
+  }
+  if (cmd === '/start' || cmd === '/menu') {
     // 菜单里已包含「打开完整站点」按钮，不再重复叠加
     return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, TG_HOME_TEXT, { reply_markup: kb }) })
   }
