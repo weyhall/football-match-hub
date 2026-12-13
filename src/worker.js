@@ -1380,6 +1380,45 @@ async function routeApi(request, env, url) {
   if (url.pathname === '/api/admin/setup-tma' && method === 'GET') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot token 未配置' }, 400)
+
+    /* audit=1：只读，不改任何设置。看「默认」和「某 chat」各是什么，排查为什么没生效 */
+    if (url.searchParams.get('audit') === '1') {
+      const chatQ = url.searchParams.get('chat')
+      const getBtn = async (cid) => {
+        const u = new URL(`${TG_API}/bot${env.TG_BOT_TOKEN}/getChatMenuButton`)
+        if (cid) u.searchParams.set('chat_id', cid)
+        try {
+          const r = await fetch(u.toString())
+          const j = await r.json()
+          return { status: r.status, result: j?.result ?? null, raw: j?.description || null }
+        } catch (err) { return { error: err?.message } }
+      }
+      const getCmds = async (cid) => {
+        const u = new URL(`${TG_API}/bot${env.TG_BOT_TOKEN}/getMyCommands`)
+        if (cid) u.searchParams.set('chat_id', cid)
+        try {
+          const r = await fetch(u.toString())
+          const j = await r.json()
+          return (j?.result || []).map((c) => `/${c.command}`)
+        } catch { return null }
+      }
+      const out = {
+        defaultMenuButton: await getBtn(null),
+        defaultCommands: await getCmds(null),
+      }
+      if (chatQ) {
+        out.chat = chatQ
+        out.chatMenuButton = await getBtn(chatQ)
+        out.chatCommands = await getCmds(chatQ)
+      }
+      // 列一下已绑定的 chat，方便逐个修
+      try {
+        const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+        out.boundChats = listed.map((k) => Number(k.name.slice('tg:chat:'.length)))
+      } catch { out.boundChats = null }
+      return json({ ok: true, audit: out })
+    }
+
     const target = url.searchParams.get('url') || 'https://sport.1007.us.ci/'
     const mode = url.searchParams.get('mode') || 'commands'
     if (mode === 'webapp' && !/^https:\/\//.test(target)) return json({ ok: false, error: 'url 必须是 https' }, 400)
