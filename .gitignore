@@ -13,3 +13,6 @@ Thumbs.db
 
 # 密钥本地文件（值只进 wrangler secret，不入库）
 TG_SECRET.txt
+
+# 本地临时脚本
+.tmp/

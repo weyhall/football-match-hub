@@ -1656,17 +1656,22 @@ async function routeApi(request, env, url) {
     const r = await tgResultsText(env, chatId, diag)
     return json({ ok: true, text: r.text, diag })
   }
-  /* 调试用：只渲染文本不发送，便于核对菜单输出（?s=&chat=&menu=today|favs|results） */
+  /* 调试用：只渲染文本不发送，便于核对菜单输出
+     ?s=&chat=&menu=today|favs|results|team&league=<code>&team=<id> */
   if (url.pathname === '/api/tg/debug-text' && method === 'GET') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     const chatId = url.searchParams.get('chat')
     const which = url.searchParams.get('menu') || 'today'
+    if (which === 'team') {
+      const r = await tgTeamScheduleText(env, chatId, url.searchParams.get('league'), url.searchParams.get('team'))
+      return json({ ok: true, text: r.text })
+    }
     const r = which === 'favs'
       ? await tgFavsText(env, chatId)
       : which === 'results'
         ? await tgResultsText(env, chatId)
         : await tgTodayText(env, chatId)
-    return json({ ok: true, text: r.text })
+    return json({ ok: true, text: r.text, teams: r.teams || undefined })
   }
   if (url.pathname === '/api/tg/unbind' && method === 'POST') {
     const auth = await getAuthedUser(request, env)
@@ -1976,6 +1981,37 @@ function tgResultKeyboard() {
   }
 }
 
+/* 「我的关注」把每支球队做成按钮 → 点进去看该队过去 + 未来的赛程。
+   两列排布，callback_data 固定 `team:<联赛code>:<球队id>`，远小于 64 字节上限。
+   按钮文字带联赛前缀（`英超 · 曼城`），避免不同联赛同名队分不清。 */
+function tgFavsKeyboard(teams) {
+  const btns = (teams || []).map((t) => ({
+    text: `${t.leagueName || ''} · ${t.name || ''}`.replace(/^ · /, '').slice(0, 30),
+    callback_data: `team:${t.league}:${t.id}`,
+  }))
+  const rows = []
+  for (let i = 0; i < btns.length; i += 2) rows.push(btns.slice(i, i + 2))
+  return { inline_keyboard: [...rows, ...tgResultKeyboard().inline_keyboard] }
+}
+
+/* 单队赛程页的收尾按钮：回关注列表 / 回主菜单 / 打开站点
+   cross 非空时插入「欧战赛程」行——关注的是球队，它在欧冠/欧联的比赛也算「最近的赛程」 */
+function tgTeamKeyboard(cross) {
+  const rows = []
+  if (cross?.length) {
+    rows.push(cross.slice(0, 2).map((c) => ({
+      text: `🏆 ${c.name}赛程`,
+      callback_data: `team:${c.code}:${c.teamId}`,
+    })))
+  }
+  rows.push([
+    { text: '◀ 我的关注', callback_data: 'menu:favs' },
+    { text: '🏠 主菜单', callback_data: 'menu:home' },
+  ])
+  rows.push([{ text: '🌐 打开完整站点', web_app: { url: 'https://sport.1007.us.ci/' } }])
+  return { inline_keyboard: rows }
+}
+
 const TG_HOME_TEXT = '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒\n• 实时比分：进球/红黄牌即时推送\n• 赛后战报：比分 + 进球/红黄牌时间线\n\n点下面按钮查看，或直接打开完整站点。'
 
 /* 左下角「菜单键」点开后展示的命令列表。
@@ -2157,14 +2193,132 @@ async function tgFavsText(env, chatId) {
   const snap = await tgLoadSnapshot(env)
   if (!snap?.leagues?.length) return { text: '赛程数据正在同步，请稍后再试。', menu: false }
   const favs = []
+  const teams = []
   for (const k of user.favorites || []) {
     const seg = String(k).split(':')
     const lg = snap.leagues.find((x) => x.code === seg[0])
     const tm = lg?.teams.find((x) => String(x.id) === seg[1])
-    if (tm) favs.push(`${lg.name} · ${tm.name}`)
+    if (tm) {
+      favs.push(`${lg.name} · ${tm.name}`)
+      // 同时给出结构化数据，供上层生成「点球队看赛程」的按钮
+      teams.push({ league: lg.code, leagueName: lg.name, id: String(tm.id), name: tm.name })
+    }
   }
   if (!favs.length) return { text: '你还没有关注任何球队。\n打开球赛一站通 → 管理关注球队 添加主队后，这里会展示。', menu: false }
-  return { text: `📌 *我的关注（${favs.length} 支）*\n${favs.map((s) => `• ${s}`).join('\n')}`, menu: true }
+  return {
+    text: `📌 *我的关注（${favs.length} 支）*\n${favs.map((s) => `• ${s}`).join('\n')}\n\n👇 点球队查看最近赛程（过去 + 未来）`,
+    menu: true,
+    teams,
+  }
+}
+
+/* 单支球队的赛程：最近完赛 5 场 + 未来 5 场 */
+async function tgTeamScheduleText(env, chatId, leagueCode, teamId) {
+  const snap = await tgLoadSnapshot(env)
+  if (!snap?.leagues?.length) return { text: '赛程数据正在同步，请稍后再试。', menu: false }
+  const lg = snap.leagues.find((x) => x.code === leagueCode)
+  const tm = lg?.teams.find((x) => String(x.id) === String(teamId))
+  if (!lg || !tm) return { text: '找不到这支球队，可能数据已更新，请重新打开「我的关注」。', menu: false }
+
+  const tid = String(teamId)
+  const mine = []
+  for (const f of lg.fixtures || []) {
+    const isHome = String(f.home?.id) === tid
+    const isAway = String(f.away?.id) === tid
+    if (!isHome && !isAway) continue
+    mine.push({ f, isHome })
+  }
+  mine.sort((a, b) => new Date(a.f.ko) - new Date(b.f.ko))
+
+  const nowMs = Date.now()
+  const isDone = (f) => f.status === 'post' && f.home?.score != null && f.away?.score != null
+  const isLive = (f) => f.status === 'in'
+
+  const fmtDay = (iso) => new Date(iso).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit' })
+  const fmtTime = (iso) => new Date(iso).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
+
+  // 过去：已完赛的最近 5 场（从近到远）
+  const past = mine.filter(({ f }) => isDone(f)).slice(-5).reverse()
+  // 进行中：单独标出
+  const live = mine.filter(({ f }) => isLive(f))
+  // 未来：未完赛且开赛时间在未来的 5 场
+  const future = mine
+    .filter(({ f }) => !isDone(f) && !isLive(f) && new Date(f.ko).getTime() > nowMs - 2 * 3600 * 1000)
+    .slice(0, 5)
+
+  // Telegram 的 Markdown 是不认 `**加粗**` 的，统一用单星号
+  const me = `*${tm.name}*`
+  const lines = []
+  if (live.length) {
+    lines.push('🔴 *进行中*')
+    for (const { f, isHome } of live) {
+      const opp = isHome ? f.away.name : f.home.name
+      const score = `${f.home.score ?? 0} : ${f.away.score ?? 0}`
+      const home = isHome ? `${me} ${score} ${opp}` : `${opp} ${score} ${me}`
+      lines.push(`${home}${f.clock ? `　${f.clock}` : ''}`)
+    }
+    lines.push('')
+  }
+
+  if (past.length) {
+    lines.push('📋 *最近赛果*')
+    for (const { f, isHome } of past) {
+      const opp = isHome ? f.away.name : f.home.name
+      const hs = f.home.score
+      const as = f.away.score
+      const myScore = isHome ? hs : as
+      const oppScore = isHome ? as : hs
+      const mark = myScore > oppScore ? '✅' : myScore === oppScore ? '➖' : '❌'
+      const home = isHome ? `${me} ${hs} : ${as} ${opp}` : `${opp} ${hs} : ${as} ${me}`
+      lines.push(`${mark} ${fmtDay(f.ko)} ${home}`)
+    }
+    lines.push('')
+  }
+
+  if (future.length) {
+    lines.push('📅 *接下来*')
+    for (const { f, isHome } of future) {
+      const opp = isHome ? f.away.name : f.home.name
+      lines.push(`⚪ ${fmtDay(f.ko)} ${fmtTime(f.ko)} ${isHome ? '主' : '客'} vs ${opp}`)
+    }
+  }
+
+  if (!live.length && !past.length && !future.length) {
+    lines.push('这支球队暂无赛程数据。')
+  }
+
+  // 头部补一行近期战绩（最近 5 场胜平负），比逐场看更快抓到状态
+  let form = ''
+  if (past.length >= 3) {
+    let w = 0; let d = 0; let l = 0
+    for (const { f, isHome } of past) {
+      const my = isHome ? f.home.score : f.away.score
+      const op = isHome ? f.away.score : f.home.score
+      if (my > op) w++; else if (my === op) d++; else l++
+    }
+    form = `近${past.length}场 ${w}胜${d}平${l}负\n`
+  }
+
+  // 该队若还在踢欧战（欧冠/欧联），给一个切换按钮——否则用户只能看到国内联赛，漏掉欧战
+  const cross = []
+  if (!/^uefa\./.test(leagueCode)) {
+    for (const other of snap.leagues || []) {
+      if (!/^uefa\./.test(other.code)) continue
+      const hit = (other.teams || []).find((x) => x.name === tm.name)
+      if (!hit) continue
+      const hid = String(hit.id)
+      const hasFix = (other.fixtures || []).some((f) => String(f.home?.id) === hid || String(f.away?.id) === hid)
+      if (hasFix) cross.push({ code: other.code, name: other.name, teamId: hid })
+    }
+  }
+
+  return {
+    text: `⚽ *${lg.name} · ${tm.name}*\n${form}\n${lines.join('\n').trim()}`,
+    menu: true,
+    teamId: tid,
+    leagueCode,
+    cross,
+  }
 }
 
 /* 今日关注赛程（北京时间） */
@@ -2347,7 +2501,16 @@ async function tgHandleCallback(env, cb) {
   }
   if (data === 'menu:favs') {
     const r = await tgFavsText(env, chatId)
-    return tgEditOrSend(env, chatId, mid, r.text, r.menu ? tgResultKeyboard() : homeKb)
+    // 有关注球队时，每支队挂一个按钮，点进去看该队过去 + 未来的赛程
+    const kb = r.teams?.length ? tgFavsKeyboard(r.teams) : (r.menu ? tgResultKeyboard() : homeKb)
+    return tgEditOrSend(env, chatId, mid, r.text, kb)
+  }
+  if (data.startsWith('team:')) {
+    // team:<leagueCode>:<teamId>
+    const [, leagueCode, teamId] = data.split(':')
+    if (!leagueCode || !teamId) return false
+    const r = await tgTeamScheduleText(env, chatId, leagueCode, teamId)
+    return tgEditOrSend(env, chatId, mid, r.text, r.menu ? tgTeamKeyboard(r.cross) : tgResultKeyboard())
   }
   if (data === 'menu:today') {
     const r = await tgTodayText(env, chatId)
