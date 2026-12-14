@@ -331,6 +331,7 @@
     mobileTab: 'fixtures', // 'fixtures' | 'standings' | 'watch' | 'teams' | 'fav'
     watchRegion: 'cn', // 'cn' | 'tw' | 'euus'
     expandedMatches: new Set(),
+    silentRender: false, // 轮询/后台刷新时为 true：不播入场动画、不打断用户视觉焦点
     pendingMatchId: null, // 深链 /?m=<id> 待定位的比赛
     teamFilter: '',
     drawer: {
@@ -492,6 +493,81 @@
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
     }[c]))
   }
+
+  /* 模态框焦点陷阱：弹窗用 hidden 控制显隐，背景对 Tab 仍然可达，
+     键盘用户会「跳出去」在背景按钮上乱跑。这里把 Tab 循环限制在弹窗内，
+     并在打开时记住来源元素、关闭时归还焦点。 */
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  const modalStack = []
+  // 每层弹窗配一个关闭函数，Escape 只关最上层，不会连带关掉被遮住的背景弹窗
+  const modalClosers = new Map()
+
+  function focusablesIn(root) {
+    if (!root) return []
+    return [...root.querySelectorAll(FOCUSABLE)].filter((el) => {
+      if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') return false
+      return true
+    })
+  }
+
+  function pushModal(root, initialFocus, onClose) {
+    if (!root || modalStack.some((m) => m.root === root)) return
+    modalStack.push({ root, prev: document.activeElement })
+    if (typeof onClose === 'function') modalClosers.set(root, onClose)
+    // 打开后必须把焦点移进弹窗，否则 Tab 从背景继续走
+    const target = initialFocus || focusablesIn(root)[0] || root
+    if (target && typeof target.focus === 'function') {
+      // 等 hidden 属性生效、布局完成后再聚焦
+      requestAnimationFrame(() => {
+        try { target.focus({ preventScroll: true }) } catch { /* 忽略 */ }
+      })
+    }
+  }
+
+  function popModal(root) {
+    const i = modalStack.findIndex((m) => m.root === root)
+    if (i < 0) return
+    const { prev } = modalStack[i]
+    modalStack.splice(i, 1)
+    modalClosers.delete(root)
+    // 关闭后把焦点还给触发元素：键盘用户不该被扔回页面顶部
+    if (prev && document.contains(prev) && typeof prev.focus === 'function') {
+      try { prev.focus({ preventScroll: true }) } catch { /* 忽略 */ }
+    }
+  }
+
+  /* 关闭最上层弹窗，返回是否关掉了什么（供 Escape 判断要不要吞掉事件） */
+  function closeTopModal() {
+    const top = modalStack[modalStack.length - 1]
+    if (!top) return false
+    const fn = modalClosers.get(top.root)
+    if (fn) { fn(); return true }
+    return false
+  }
+
+  // 顶层弹窗的 Tab 循环
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || !modalStack.length) return
+    const top = modalStack[modalStack.length - 1].root
+    const list = focusablesIn(top)
+    if (!list.length) return
+    const first = list[0]
+    const last = list[list.length - 1]
+    const active = document.activeElement
+    // 焦点已跑出弹窗：拉回来
+    if (!top.contains(active)) {
+      e.preventDefault()
+      ;(e.shiftKey ? last : first).focus()
+      return
+    }
+    if (e.shiftKey && active === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  })
 
   function todayInTz(tz = state.tz) {
     return dateInTz(new Date().toISOString(), tz)
@@ -832,7 +908,7 @@
     syncAuthModalMode()
     els.authOverlay.hidden = false
     els.authModal.hidden = false
-    requestAnimationFrame(() => els.authUsername.focus())
+    pushModal(els.authModal, els.authUsername, closeAuthModal)
   }
 
   function syncAuthModalMode() {
@@ -853,6 +929,7 @@
     els.authOverlay.hidden = true
     els.authModal.hidden = true
     state.auth.pendingFollowKey = null
+    popModal(els.authModal)
   }
 
   async function handleAuthSubmit(e) {
@@ -1011,11 +1088,13 @@
     els.favPickerOverlay.hidden = false
     els.favPickerModal.hidden = false
     renderFavPicker()
+    pushModal(els.favPickerModal, els.favPickerSearch, closeFavPicker)
   }
 
   function closeFavPicker() {
     els.favPickerOverlay.hidden = true
     els.favPickerModal.hidden = true
+    popModal(els.favPickerModal)
   }
 
   /* ---------- Telegram 推送弹窗 ---------- */
@@ -1026,6 +1105,7 @@
     }
     els.tgOverlay.hidden = false
     els.tgModal.hidden = false
+    pushModal(els.tgModal, els.tgModal.querySelector('.modal-close'), closeTgModal)
     els.tgStatus.textContent = '检测绑定状态…'
     els.tgBoundBox.hidden = true
     els.tgBindBox.hidden = false
@@ -1051,6 +1131,7 @@
   function closeTgModal() {
     els.tgOverlay.hidden = true
     els.tgModal.hidden = true
+    popModal(els.tgModal)
   }
 
   async function genTgBindLink() {
@@ -1521,6 +1602,13 @@
       if (dateInTz(f.ko, state.tz) === todayStr) today++
     }
     if (els.heroLive) els.heroLive.textContent = String(live)
+    // 0 场直播时不能还闪着「呼吸灯 + LIVE 0」：语义矛盾，也误导用户以为在更新
+    const liveWrap = els.heroLive && els.heroLive.parentElement
+    if (liveWrap) {
+      liveWrap.classList.toggle('hero-stat-num--idle', live === 0)
+      const dot = liveWrap.querySelector('.hero-pulse-dot')
+      if (dot) dot.hidden = live === 0
+    }
     if (els.heroToday) els.heroToday.textContent = String(today)
     if (els.heroLeagues) {
       const n = (state.league === 'all' || state.league === 'fav')
@@ -1998,9 +2086,10 @@
     const euLine = ov?.eu ? esc(ov.eu.short) : ''
     const overseasText = [euLine, usLine].filter(Boolean).join(' · ')
     const tvExtra = overseasText ? `<span class="tv-overseas-badge" title="欧美地区电视与流媒体转播参考">欧美: ${overseasText}</span>` : ''
-    const logo = (src) => src
-      ? `<img class="team-logo" src="${esc(src)}" alt="" loading="lazy">`
-      : `<span class="team-logo team-logo-fallback">⚽</span>`
+    // 队徽失败时用队名首字做圆牌，比通用足球图标更好认（见 init 里的 error 捕获）
+    const logo = (src, name) => src
+      ? `<img class="team-logo" src="${esc(src)}" alt="" loading="lazy" data-fallback="${esc((name || '').slice(0, 1) || '⚽')}">`
+      : `<span class="team-logo team-logo-fallback">${esc((name || '').slice(0, 1) || '⚽')}</span>`
 
     const expanded = state.expandedMatches.has(f.id)
     const homeFav = isFav(f.league, f.home.id)
@@ -2010,17 +2099,17 @@
       ? (expanded ? '收起赛况 ▲' : '赛况与事件 ▾')
       : (expanded ? '收起战绩 ▲' : '对比与交锋 ▾')
 
-    return `<article class="match row-in" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--i:${rowIdx}, --match-accent:${meta.color}">
+    return `<article class="match${state.silentRender ? '' : ' row-in'}" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--i:${rowIdx}; --match-accent:${meta.color}">
       <div class="match-main">
         <div class="match-status-col">${statusCol}</div>
         <div class="team home ${f.home.win ? 'win' : ''}">
           ${homeFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
           <button type="button" class="team-name-btn" data-team="${esc(f.home.id)}" data-league="${esc(f.league)}" title="${esc(f.home.en || '')}">${esc(f.home.name)}</button>
-          ${logo(f.home.logo)}
+          ${logo(f.home.logo, f.home.name)}
         </div>
         ${scoreBox}
         <div class="team away ${f.away.win ? 'win' : ''}">
-          ${logo(f.away.logo)}
+          ${logo(f.away.logo, f.away.name)}
           <button type="button" class="team-name-btn" data-team="${esc(f.away.id)}" data-league="${esc(f.league)}" title="${esc(f.away.en || '')}">${esc(f.away.name)}</button>
           ${awayFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
         </div>
@@ -2146,8 +2235,11 @@
           </div>
           <span class="date-divider-count">${matches.length} 场</span>
         </div>`)
-      let rowBase = groupIdx * 100
-      matches.forEach((f, i) => html.push(renderMatchCard(f, rowBase + i)))
+      /* 交错入场序号：同一分组内从 0 起算，且封顶 12。
+         之前用 groupIdx*100 当基数，第二组之后 --i 就是 200+，
+         乘 14ms 是 2.8 秒——等于这一屏根本没有入场动画。
+         轮询静默刷新时不加 row-in，否则每 30 秒整块赛程重播一次淡入。 */
+      matches.forEach((f, i) => html.push(renderMatchCard(f, state.silentRender ? 0 : Math.min(i, 12))))
     }
     els.fixtures.innerHTML = html.join('')
   }
@@ -2545,6 +2637,7 @@
 
     els.overlay.hidden = false
     els.drawer.hidden = false
+    pushModal(els.drawer, els.drawerClose, closeTeam)
     updateDrawerFavBtn()
     renderDrawerContent()
 
@@ -2709,6 +2802,7 @@
     // 清理拖拽残留，避免下次打开位置错乱
     els.drawer.classList.remove('dragging', 'closing')
     els.drawer.style.transform = ''
+    popModal(els.drawer)
   }
 
   /* 手机端：底部弹层下拉手势关闭（跟手移动，过阈值/够快即关） */
@@ -3151,14 +3245,22 @@
       }
 
       if (succeeded) {
+        // 首刷（此前从未取到实时数据）要保留入场动画，否则首屏静悄悄替换
+        const firstLiveFetch = !state.liveAt
         state.live = anyFreshLive
         state.liveDegraded = !anyFreshLive && anyDegraded
         state.liveAt = new Date()
         state.liveSource = liveSource || 'espn'
         rebuildDataIndexes()
         renderTabs()
-        renderFixtures()
-        if (state.league !== 'all') renderStandings()
+        // 后台轮询（非手动刷新、非首刷）不重播入场动画，避免整屏每 30 秒淡入一次
+        state.silentRender = !manual && !firstLiveFetch
+        try {
+          renderFixtures()
+          if (state.league !== 'all') renderStandings()
+        } finally {
+          state.silentRender = false
+        }
         updateBadge()
         if (!els.statusPopover.hidden) renderStatusPopover()
         if (manual) {
@@ -3905,8 +4007,8 @@
           els.userMenu.hidden = true
           els.userMenuBtn.setAttribute('aria-expanded', 'false')
         }
-        if (!els.favPickerModal.hidden) closeFavPicker()
-        if (!els.authModal.hidden) closeAuthModal()
+        // 弹层只关最上层：一次 Escape 关掉全部会把用户的操作上下文一起销毁
+        if (closeTopModal()) return
         if (state.drawer.open) closeTeam()
       } else if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) {
         e.preventDefault()
@@ -3942,6 +4044,32 @@
       })
       syncBackTop()
     }
+
+    /* 吸顶面板的「已贴住顶栏」标记：CSS 里 .sel-panel[data-stuck="true"] 早就写好阴影了，
+       但从来没有 JS 写过这个属性，等于吸顶后和底下内容糊成一片、没有分层。
+       用 rAF 节流的 scroll 回调按几何位置判断，不做 IntersectionObserver（sticky 元素的
+       intersection 不随「贴顶」变化，测不准）。 */
+    if (els.dateControls) {
+      let stickRaf = 0
+      const syncStuck = () => {
+        stickRaf = 0
+        const panel = els.dateControls
+        if (panel.hidden) {
+          panel.removeAttribute('data-stuck')
+          return
+        }
+        const stickTop = parseFloat(getComputedStyle(panel).top) || 0
+        const stuck = panel.getBoundingClientRect().top <= stickTop + 0.5
+        const next = stuck ? 'true' : 'false'
+        // 只在变化时写 DOM，避免每帧触发样式重算
+        if (panel.dataset.stuck !== next) panel.dataset.stuck = next
+      }
+      window.addEventListener('scroll', () => {
+        if (!stickRaf) stickRaf = requestAnimationFrame(syncStuck)
+      }, { passive: true })
+      window.addEventListener('resize', syncStuck, { passive: true })
+      syncStuck()
+    }
   }
 
   function updateSearchHighlight() {
@@ -3973,6 +4101,23 @@
   async function init() {
     initPrefsAndParams()
     syncTopbarHeight()
+
+    /* 队徽 404 兜底：ESPN / UEFA 的 logo 地址会随赛季失效，破了比没图更难看。
+       用捕获阶段统一接住 error（图片的 error 不冒泡），把 <img> 换成字母圆牌。
+       只处理站内的队伍 logo 类，避免误伤其他图片。 */
+    document.addEventListener('error', (e) => {
+      const el = e.target
+      if (!(el instanceof HTMLImageElement) || el.dataset.logoFailed) return
+      // 带 id 的图（如抽屉队徽）是 JS 缓存引用，替换掉会断链，交给原逻辑隐藏
+      if (el.id) { el.style.display = 'none'; el.dataset.logoFailed = '1'; return }
+      el.dataset.logoFailed = '1'
+      const plate = document.createElement('span')
+      plate.className = 'team-logo team-logo-fallback'
+      plate.textContent = (el.dataset.fallback || '⚽').slice(0, 1)
+      plate.setAttribute('aria-hidden', 'true')
+      if (el.parentNode) el.parentNode.replaceChild(plate, el)
+    }, true)
+
     try {
       const [liteRes] = await Promise.all([
         fetch('data/snapshot-lite.json').catch(() => null),
