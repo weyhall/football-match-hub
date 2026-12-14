@@ -1009,7 +1009,9 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
   color: var(--inv-text);
   font-weight: var(--fw-semibold);
 }
-.filter-pill.live-pill.active { background: var(--live); border-color: var(--live); color: #fff; }
+/* 选中态用 --on-brand 而不是写死 #fff：深色主题的 --live 是浅粉（#e0708f），
+   白字只有 3.05:1 不达标；换成 --on-brand（深海军蓝）后是 5.96:1，浅色主题仍 5.06:1。 */
+.filter-pill.live-pill.active { background: var(--live); border-color: var(--live); color: var(--on-brand); }
 .filter-pill.live-pill:not(.active) { color: var(--live-text); border-color: var(--live-line); }
 .pill-cnt { font-size: var(--fs-10); opacity: 0.72; }
 
@@ -3279,7 +3281,8 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
     justify-content: center;
     gap: 2px;
   }
-  .dock-num { font-size: 9px; font-weight: var(--fw-semibold); opacity: 0.7; line-height: 1; }
+  /* 令牌只有 10px 一档，这里原本写死 9px 破例；退回 --fs-10 保持八档一致 */
+  .dock-num { font-size: var(--fs-10); font-weight: var(--fw-semibold); opacity: 0.7; line-height: 1; }
   .dock-item svg { transition: transform var(--dur-2) var(--ease-out); }
   .dock-label { font-size: var(--fs-10); font-weight: var(--fw-medium); line-height: 1.1; }
   .dock-item.active, .dock-item.is-hovering { color: var(--brand-text); }
@@ -3296,7 +3299,7 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
     border-radius: var(--r-full);
     background: var(--gold);
     color: #1a1f2c;
-    font-size: 9px;
+    font-size: var(--fs-10);
     font-weight: var(--fw-bold);
     line-height: 15px;
     text-align: center;
