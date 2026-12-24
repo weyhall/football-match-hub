@@ -1195,6 +1195,43 @@ function decodeHtmlEntities(str) {
     })
 }
 
+async function fetchSinaNewsList(limit = 20, page = 1) {
+  const upstreamUrl = `${SINA_NEWS_API}?pageid=13&lid=2504&k=&num=${limit}&page=${page}`
+  const data = await fetchJsonWithTimeout(upstreamUrl, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      Referer: 'https://sports.sina.com.cn/',
+    },
+  }, 8000)
+
+  const rawList = Array.isArray(data?.result?.data) ? data.result.data : []
+  const seen = new Set()
+  const items = []
+  for (const it of rawList) {
+    const title = String(it?.title || '').trim()
+    const articleUrl = toHttpsUrl(it?.url || it?.wapurl || '')
+    if (!title || !articleUrl) continue
+    const id = String(it?.docid || articleUrl)
+    if (seen.has(id)) continue
+    seen.add(id)
+    const imgRaw = it?.img?.u || it?.images?.[0]?.u || ''
+    const ctime = Number(it?.ctime || 0)
+    items.push({
+      id,
+      title,
+      intro: String(it?.intro || '').replace(/\s+/g, ' ').trim(),
+      source: '新浪体育',
+      media: String(it?.media_name || '新浪体育').trim(),
+      keywords: String(it?.keywords || '').trim(),
+      ctime,
+      publishedAt: ctime > 0 ? new Date(ctime * 1000).toISOString() : '',
+      image: proxySinaImageUrl(imgRaw),
+      url: articleUrl,
+    })
+  }
+  return items
+}
+
 async function handleNewsList(request, env, url, ctx) {
   const page = Math.max(1, Math.min(20, parseInt(url.searchParams.get('page') || '1', 10) || 1))
   const limit = Math.max(5, Math.min(30, parseInt(url.searchParams.get('limit') || '20', 10) || 20))
@@ -1209,39 +1246,7 @@ async function handleNewsList(request, env, url, ctx) {
 
   const kvKey = `news:sina:p${page}:l${limit}`
   try {
-    const upstreamUrl = `${SINA_NEWS_API}?pageid=13&lid=2504&k=&num=${limit}&page=${page}`
-    const data = await fetchJsonWithTimeout(upstreamUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        Referer: 'https://sports.sina.com.cn/',
-      },
-    }, 8000)
-
-    const rawList = Array.isArray(data?.result?.data) ? data.result.data : []
-    const seen = new Set()
-    const items = []
-    for (const it of rawList) {
-      const title = String(it?.title || '').trim()
-      const articleUrl = toHttpsUrl(it?.url || it?.wapurl || '')
-      if (!title || !articleUrl) continue
-      const id = String(it?.docid || articleUrl)
-      if (seen.has(id)) continue
-      seen.add(id)
-      const imgRaw = it?.img?.u || it?.images?.[0]?.u || ''
-      const ctime = Number(it?.ctime || 0)
-      items.push({
-        id,
-        title,
-        intro: String(it?.intro || '').replace(/\s+/g, ' ').trim(),
-        source: '新浪体育',
-        media: String(it?.media_name || '新浪体育').trim(),
-        keywords: String(it?.keywords || '').trim(),
-        ctime,
-        publishedAt: ctime > 0 ? new Date(ctime * 1000).toISOString() : '',
-        image: proxySinaImageUrl(imgRaw),
-        url: articleUrl,
-      })
-    }
+    const items = await fetchSinaNewsList(limit, page)
 
     const payload = {
       ok: true,
@@ -1676,6 +1681,12 @@ async function routeApi(request, env, url, ctx) {
   if (url.pathname === '/api/tg/tick' && method === 'GET') {
     if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     return json({ ok: true, ...(await tgRunTick(env)) })
+  }
+  if (url.pathname === '/api/tg/news-tick' && method === 'GET') {
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
+    const force = url.searchParams.get('force') === '1'
+    const dry = url.searchParams.get('dry') === '1'
+    return json({ ok: true, ...(await tgPushNewsTick(env, { force, dry })) })
   }
   if (url.pathname === '/api/tg/bind-link' && method === 'POST') {
     const auth = await getAuthedUser(request, env)
@@ -2391,11 +2402,13 @@ async function tgMenuKeyboard(env, chatId) {
   let liveOff = false
   let muted = false
   let commOn = false
+  let newsOff = false
   if (chatId) {
     try {
       liveOff = Boolean(await env.USERS_KV.get(`tg:liveoff:${chatId}`))
       muted = Boolean(await env.USERS_KV.get(`tg:mute:${chatId}`))
       commOn = Boolean(await env.USERS_KV.get(`tg:commentary:${chatId}`))
+      newsOff = Boolean(await env.USERS_KV.get(`tg:newsoff:${chatId}`))
     } catch { /* 读不到就按默认（开）显示 */ }
   }
   return {
@@ -2407,6 +2420,10 @@ async function tgMenuKeyboard(env, chatId) {
       [
         { text: '🏅 积分榜', callback_data: 'stand:menu' },
         { text: '🏆 关注赛果', callback_data: 'menu:results' },
+      ],
+      [
+        { text: '📰 最新资讯', callback_data: 'menu:news' },
+        { text: newsOff ? '🗞 资讯推送 · 关' : '📰 资讯推送 · 开', callback_data: 'menu:newspush' },
       ],
       [
         { text: liveOff ? '📴 实时比分 · 关' : '📡 实时比分 · 开', callback_data: 'menu:live' },
@@ -2467,13 +2484,15 @@ function tgTeamKeyboard(cross) {
   return { inline_keyboard: rows }
 }
 
-const TG_HOME_TEXT = '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒\n• 实时比分：进球/红黄牌即时推送\n• 赛后战报：比分 + 进球/红黄牌时间线\n\n点下面按钮查看，或直接打开完整站点。'
+const TG_HOME_TEXT = '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 分钟：关注球队开赛提醒\n• 实时比分：进球/红黄牌即时推送\n• 赛后战报：比分 + 进球/红黄牌时间线\n• 足球资讯：最新国际足坛快讯自动推送\n\n点下面按钮查看，或直接打开完整站点。'
 
 /* 左下角「菜单键」点开后展示的命令列表。
    必须是真正实现了的指令，点一下就有反馈，否则菜单键等于摆设。 */
 const TG_COMMANDS = [
   { command: 'start', description: '打开主菜单' },
   { command: 'today', description: '今日关注赛程（含比分）' },
+  { command: 'news', description: '最新足球资讯（新浪体育）' },
+  { command: 'newspush', description: '足球资讯推送开关（开/关）' },
   { command: 'standings', description: '积分榜（五大联赛 / 欧冠 / 欧联）' },
   { command: 'results', description: '关注球队最近赛果' },
   { command: 'favs', description: '我的关注球队' },
@@ -3201,6 +3220,21 @@ async function tgHandleCallback(env, cb) {
     const r = await tgResultsText(env, chatId)
     return tgEditOrSend(env, chatId, mid, r.text, r.menu ? tgResultKeyboard() : homeKb)
   }
+  if (data === 'menu:news') {
+    const r = await tgNewsText(env)
+    return tgEditOrSend(env, chatId, mid, r.text, r.menu ? tgNewsKeyboard() : homeKb)
+  }
+  if (data === 'menu:newspush') {
+    const key = `tg:newsoff:${chatId}`
+    const wasOff = Boolean(await env.USERS_KV.get(key))
+    if (wasOff) await env.USERS_KV.delete(key)
+    else await env.USERS_KV.put(key, '1')
+    const kb = await tgMenuKeyboard(env, chatId)
+    const text = wasOff
+      ? '📰 *足球资讯推送已开启*\n有新的国际足坛资讯时将自动汇总推送（含关注球队 ⭐ 高亮）。'
+      : '🗞 *足球资讯推送已关闭*\n不再自动推送新闻资讯；你仍可随时点击「最新资讯」或发送 /news 查看。'
+    return tgEditOrSend(env, chatId, mid, text, kb)
+  }
   if (data === 'menu:live') {
     const key = `tg:liveoff:${chatId}`
     const wasOff = Boolean(await env.USERS_KV.get(key))
@@ -3367,6 +3401,8 @@ async function tgHandleWebhook(request, env, url) {
   // 菜单键里列出的命令，逐个映射到对应的内联按钮逻辑，复用同一套渲染
   const cmdAlias = {
     '/today': 'menu:today',
+    '/news': 'menu:news',
+    '/newspush': 'menu:newspush',
     '/standings': 'stand:menu',
     '/table': 'stand:menu',
     '/results': 'menu:results',
@@ -3677,6 +3713,185 @@ async function tgPushLiveBatch(env, matches) {
   return { pushed, chats: chats.length, changed: changed.length }
 }
 
+const TG_NEWS_CHECK_COOLDOWN_MS = 20 * 60 * 1000
+
+function tgEscMd(str) {
+  return String(str || '').replace(/[_*`\[\]\\]/g, '')
+}
+
+function tgNewsDateFmt(item) {
+  const ms = item?.ctime ? item.ctime * 1000 : (item?.publishedAt ? new Date(item.publishedAt).getTime() : 0)
+  if (!ms || !Number.isFinite(ms)) return ''
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric',
+    }).format(new Date(ms))
+  } catch { return '' }
+}
+
+function tgNewsKeyboard() {
+  return {
+    inline_keyboard: [
+      [{ text: '📰 打开资讯频道', web_app: { url: 'https://sport.1007.us.ci/?tab=news' } }],
+      [
+        { text: '🔄 刷新资讯', callback_data: 'menu:news' },
+        { text: '◀ 返回菜单', callback_data: 'menu:home' },
+      ],
+    ],
+  }
+}
+
+async function tgNewsText(env) {
+  let items = []
+  try {
+    items = await fetchSinaNewsList(8, 1)
+  } catch (err) {
+    console.error('[tg-news] fetch failed:', err?.message)
+    if (env.USERS_KV) {
+      try {
+        const cached = await env.USERS_KV.get('news:sina:p1:l20', 'json')
+        if (Array.isArray(cached?.items)) items = cached.items.slice(0, 8)
+      } catch { /* ignore */ }
+    }
+  }
+  if (!items.length) {
+    return { text: '📰 *最新足球资讯*\n\n暂无可用资讯，请稍后再试或直接打开资讯频道查看。', menu: true }
+  }
+  const lines = items.slice(0, 8).map((it, idx) => {
+    const dt = tgNewsDateFmt(it)
+    const title = tgEscMd(it.title)
+    const meta = [dt, it.url ? `[阅读原文](${it.url})` : ''].filter(Boolean).join(' · ')
+    return `${idx + 1}. *${title}*\n   ${meta}`
+  })
+  return {
+    text: `📰 *最新足球资讯（新浪体育）*\n\n${lines.join('\n\n')}`,
+    menu: true,
+  }
+}
+
+async function tgPushNewsTick(env, { chats = null, force = false, dry = false } = {}) {
+  if (!env.TG_BOT_TOKEN) return { skipped: 'no bot token' }
+  if (!force) {
+    try {
+      const lastRaw = await env.USERS_KV.get('tg:news:lastCheck')
+      if (lastRaw && Date.now() - Number(lastRaw) < TG_NEWS_CHECK_COOLDOWN_MS) {
+        return { skipped: 'cooldown' }
+      }
+    } catch { /* ignore */ }
+  }
+  if (!dry) {
+    try {
+      await env.USERS_KV.put('tg:news:lastCheck', String(Date.now()), { expirationTtl: 3600 })
+    } catch { /* ignore */ }
+  }
+
+  let allChats = Array.isArray(chats) ? chats : null
+  if (!allChats) {
+    allChats = []
+    try {
+      const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+      for (const k of listed) {
+        try {
+          const c = JSON.parse((await env.USERS_KV.get(k.name)) || 'null')
+          if (c?.userKey) allChats.push({ chatId: Number(k.name.slice('tg:chat:'.length)), userKey: c.userKey })
+        } catch { /* ignore */ }
+      }
+    } catch (err) { console.error('[tg-news] list chats failed:', err?.message) }
+  }
+  if (!allChats.length) return { pushed: 0, chats: 0, eligible: 0, fresh: 0 }
+
+  const eligibleChats = []
+  for (const ch of allChats) {
+    try {
+      if (await env.USERS_KV.get(`tg:mute:${ch.chatId}`)) continue
+      if (await env.USERS_KV.get(`tg:newsoff:${ch.chatId}`)) continue
+      eligibleChats.push(ch)
+    } catch { /* ignore */ }
+  }
+  if (!eligibleChats.length && !dry) return { pushed: 0, chats: allChats.length, eligible: 0, fresh: 0 }
+
+  let items = []
+  try {
+    items = await fetchSinaNewsList(20, 1)
+  } catch (err) {
+    console.error('[tg-news] tick fetch failed:', err?.message)
+    return { pushed: 0, chats: allChats.length, eligible: eligibleChats.length, fresh: 0, error: err?.message }
+  }
+  if (!items.length) return { pushed: 0, chats: allChats.length, eligible: eligibleChats.length, fresh: 0, error: 'empty_feed' }
+
+  let seen = []
+  try {
+    const raw = await env.USERS_KV.get('tg:news:seen', 'json')
+    if (Array.isArray(raw)) seen = raw
+  } catch { /* ignore */ }
+
+  let fresh
+  if (!seen.length) {
+    fresh = items.slice(0, 3)
+  } else {
+    const seenSet = new Set(seen)
+    fresh = items.filter((it) => !seenSet.has(it.id)).slice(0, 5)
+  }
+
+  if (!dry) {
+    try {
+      const merged = [...new Set([...items.map((it) => it.id), ...seen])].slice(0, 80)
+      await env.USERS_KV.put('tg:news:seen', JSON.stringify(merged), { expirationTtl: 14 * 24 * 3600 })
+    } catch { /* ignore */ }
+  }
+  if (!fresh.length) return { pushed: 0, chats: allChats.length, eligible: eligibleChats.length, fresh: 0 }
+
+  if (dry) {
+    return {
+      dry: true,
+      chats: allChats.length,
+      eligible: eligibleChats.length,
+      fresh: fresh.length,
+      titles: fresh.map((x) => x.title),
+    }
+  }
+
+  let zhIdx = null
+  try {
+    const snap = await tgLoadSnapshot(env)
+    if (snap?.leagues?.length) zhIdx = buildZhIndex(snap)
+  } catch { /* ignore */ }
+
+  let pushed = 0
+  const replyMarkup = {
+    inline_keyboard: [[{ text: '📰 打开资讯频道', web_app: { url: 'https://sport.1007.us.ci/?tab=news' } }]],
+  }
+  for (const { chatId, userKey } of eligibleChats) {
+    const favNames = []
+    if (zhIdx) {
+      try {
+        const u = await env.USERS_KV.get(`user:${userKey}`, 'json')
+        for (const k of u?.favorites || []) {
+          const [code, teamId] = String(k).split(':')
+          const name = zhIdx.teamZh.get(`${code}:${teamId}`) || zhIdx.teamZhById.get(String(teamId))
+          if (name && name.length >= 2) favNames.push(name)
+        }
+      } catch { /* ignore */ }
+    }
+
+    const lines = fresh.map((it, idx) => {
+      const hitFav = favNames.some((n) => it.title.includes(n) || (it.keywords || '').includes(n))
+      const star = hitFav ? '⭐ ' : ''
+      const title = tgEscMd(it.title)
+      const introClean = tgEscMd(it.intro || '')
+      const intro = introClean ? `\n   ${introClean.slice(0, 60)}${introClean.length > 60 ? '…' : ''}` : ''
+      const dt = tgNewsDateFmt(it)
+      const meta = [dt, it.url ? `[查看原文](${it.url})` : ''].filter(Boolean).join(' · ')
+      return `${idx + 1}. ${star}*${title}*${intro}\n   ${meta}`
+    })
+    const text = `📰 *足球资讯速递（新浪体育）*\n\n${lines.join('\n\n')}`
+    if (await tgSend(env.TG_BOT_TOKEN, chatId, text, { reply_markup: replyMarkup, disable_web_page_preview: true })) {
+      pushed++
+    }
+  }
+  return { pushed, chats: allChats.length, eligible: eligibleChats.length, fresh: fresh.length }
+}
+
 async function tgRunTick(env) {
   if (!env.TG_BOT_TOKEN || !env.TG_SECRET) return { skipped: 'not configured' }
   const lastRaw = await env.USERS_KV.get('tg:tick:last')
@@ -3831,7 +4046,8 @@ async function tgRunTick(env) {
       }
     }
   }
-  return { pushed: pushedCount, chats: chats.length }
+  const news = await tgPushNewsTick(env, { chats }).catch((err) => ({ error: err?.message }))
+  return { pushed: pushedCount + (news?.pushed || 0), matchPushed: pushedCount, news, chats: chats.length }
 }
 
 export default {
