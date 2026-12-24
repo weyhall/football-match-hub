@@ -241,12 +241,14 @@ async function createSessionForKey(env, userKey, displayName, isHttps) {
     JSON.stringify({ usernameLower: userKey, username: displayName, via: 'telegram' }),
     { expirationTtl: SESSION_TTL },
   )
-  return makeSessionCookie(token, isHttps, SESSION_TTL)
+  return { cookie: makeSessionCookie(token, isHttps, SESSION_TTL), token }
 }
 
 async function getAuthedUser(request, env) {
   const cookies = parseCookies(request)
-  const token = cookies[SESSION_COOKIE]
+  // Mini App 的 WebView 可能不保存 cookie，允许用 Bearer 会话令牌兜底
+  const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+  const token = cookies[SESSION_COOKIE] || bearer
   if (!token) return null
   try {
     const tokenHash = await sha256Hex(token)
@@ -1309,7 +1311,7 @@ async function routeApi(request, env, url) {
       await env.USERS_KV.put(`tg:chat:${uid}`, JSON.stringify({ userKey, boundAt: Date.now() }))
     }
 
-    const cookie = await createSessionForKey(env, userKey, displayName || userKey, isHttps)
+    const { cookie, token: sessionToken } = await createSessionForKey(env, userKey, displayName || userKey, isHttps)
     let favorites = []
     try {
       const u = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null')
@@ -1321,6 +1323,7 @@ async function routeApi(request, env, url) {
       {
         ok: true,
         isNew,
+        sessionToken,
         user: {
           username: displayName || userKey,
           favorites,
@@ -1365,6 +1368,45 @@ async function routeApi(request, env, url) {
     return json({ bound: Boolean(bound), chatId: bound || null, botUsername: String(env.TG_BOT_USERNAME || '').replace(/^@/, '') })
   }
   /* NAS 上报实时比分 → 立即比对并推送（抓取在 NAS，推送在 Worker） */
+  if (url.pathname === '/api/tg/commentary' && method === 'POST') {
+    const sParam = url.searchParams.get('s')
+    if (sParam !== env.TG_SECRET && !(env.TG_COMMENTARY_SECRET && sParam === env.TG_COMMENTARY_SECRET)) return json({ ok: false }, 404)
+    const body = await readJsonBody(request)
+    const matches = Array.isArray(body?.matches) ? body.matches : null
+    if (!matches) return json({ ok: false, error: 'matches 必须是数组' }, 400)
+    const r = await tgPushCommentary(env, matches)
+    return json({ ok: true, ...r })
+  }
+  /* 中文赛况分推诊断（不回 chat/group id 原值，只回状态） */
+  if (url.pathname === '/api/admin/commentary-status' && method === 'GET') {
+    const sParam = url.searchParams.get('s')
+    if (!(env.TG_COMMENTARY_SECRET && sParam === env.TG_COMMENTARY_SECRET)) return json({ ok: false }, 404)
+    const out = []
+    try {
+      const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+      for (const k of listed) {
+        const chatId = k.name.slice('tg:chat:'.length)
+        let c = null
+        try { c = JSON.parse((await env.USERS_KV.get(k.name)) || 'null') } catch { /* ignore */ }
+        let user = null
+        if (c?.userKey) { try { user = JSON.parse((await env.USERS_KV.get(`user:${c.userKey}`)) || 'null') } catch { /* ignore */ } }
+        const groupId = c?.userKey ? await env.USERS_KV.get(`tg:commgroup:${c.userKey}`) : null
+        const topics = []
+        if (groupId) {
+          const tl = (await env.USERS_KV.list({ prefix: `tg:topic:${groupId}:` })).keys || []
+          for (const t of tl) topics.push(t.name.split(':').pop())
+        }
+        out.push({
+          commentaryOn: Boolean(await env.USERS_KV.get(`tg:commentary:${chatId}`)),
+          muted: Boolean(await env.USERS_KV.get(`tg:mute:${chatId}`)),
+          favorites: user?.favorites || [],
+          groupBound: Boolean(groupId),
+          topicTeamIds: topics,
+        })
+      }
+    } catch (err) { return json({ ok: false, error: err?.message }) }
+    return json({ ok: true, chats: out })
+  }
   if (url.pathname === '/api/tg/live' && method === 'POST') {
     if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
     const body = await readJsonBody(request)
@@ -1477,6 +1519,33 @@ async function routeApi(request, env, url) {
       chat: chat || 'default', telegram: body,
       current: current?.result || null, setMyCommands: cmdRes, commands,
     })
+  }
+  /* 用独立 webhook secret 注册 webhook + 命令列表（不依赖 TG_SECRET，
+     避免轮换 TG_SECRET 影响 NAS 上报与 GitHub tick 的既有链路）
+     GET /api/admin/setup-webhook?s=<TG_WEBHOOK_SECRET> */
+  if (url.pathname === '/api/admin/setup-webhook' && method === 'GET') {
+    if (!env.TG_WEBHOOK_SECRET || url.searchParams.get('s') !== env.TG_WEBHOOK_SECRET) return json({ ok: false }, 404)
+    if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot token 未配置' }, 400)
+    const hookRes = await fetch(`${TG_API}/bot${env.TG_BOT_TOKEN}/setWebhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: `${url.origin}/api/tg/webhook`,
+        secret_token: env.TG_WEBHOOK_SECRET,
+        allowed_updates: ['message', 'callback_query'],
+        drop_pending_updates: true,
+      }),
+    })
+    const hookBody = await hookRes.json().catch(() => null)
+    const cmdRes = await fetch(`${TG_API}/bot${env.TG_BOT_TOKEN}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commands: TG_COMMANDS }),
+    })
+    const cmdBody = await cmdRes.json().catch(() => null)
+    const infoRes = await fetch(`${TG_API}/bot${env.TG_BOT_TOKEN}/getWebhookInfo`)
+    const infoBody = await infoRes.json().catch(() => null)
+    return json({ ok: Boolean(hookBody?.ok), setWebhook: hookBody, setMyCommands: cmdBody?.ok ?? null, webhookInfo: infoBody?.result || null })
   }
   /* 诊断 + 自愈：查 webhook 注册情况；带 fix=1 时把 webhook 重置为当前 secret
      GET /api/tg/diag?s=<TG_SECRET>&chat=<chatId>&fix=1
@@ -1873,6 +1942,43 @@ async function tgSend(token, chatId, text, extra = {}) {
   }
 }
 
+async function tgApi(token, method, payload) {
+  try {
+    const res = await fetch(`${TG_API}/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok || !data?.ok) {
+      console.error('[tg]', method, 'failed', res.status, data?.description || '')
+      return null
+    }
+    return data.result
+  } catch (err) {
+    console.error('[tg]', method, 'error:', err?.message)
+    return null
+  }
+}
+
+/* 按关注球队分话题推送：话题群里一支队一个 topic，thread id 缓存在 KV。
+   建话题要求机器人是群管理员且有「管理话题」权限；失败返回 null，调用方回退私聊。 */
+async function tgEnsureTopic(env, groupId, teamId, teamName) {
+  const key = `tg:topic:${groupId}:${teamId}`
+  try {
+    const cached = await env.USERS_KV.get(key)
+    if (cached) return Number(cached)
+  } catch { /* ignore */ }
+  const topic = await tgApi(env.TG_BOT_TOKEN, 'createForumTopic', {
+    chat_id: groupId,
+    name: String(teamName || teamId).slice(0, 128),
+  })
+  const threadId = topic?.message_thread_id
+  if (!threadId) return null
+  try { await env.USERS_KV.put(key, String(threadId)) } catch { /* ignore */ }
+  return threadId
+}
+
 async function tgAnswer(token, cbId) {
   try {
     const res = await fetch(`${TG_API}/bot${token}/answerCallbackQuery`, {
@@ -1945,10 +2051,12 @@ async function tgFetchEvents(leagueCode, matchId, diag) {
 async function tgMenuKeyboard(env, chatId) {
   let liveOff = false
   let muted = false
+  let commOn = false
   if (chatId) {
     try {
       liveOff = Boolean(await env.USERS_KV.get(`tg:liveoff:${chatId}`))
       muted = Boolean(await env.USERS_KV.get(`tg:mute:${chatId}`))
+      commOn = Boolean(await env.USERS_KV.get(`tg:commentary:${chatId}`))
     } catch { /* 读不到就按默认（开）显示 */ }
   }
   return {
@@ -1966,6 +2074,7 @@ async function tgMenuKeyboard(env, chatId) {
         { text: muted ? '🔇 提醒 · 关' : '🔔 提醒 · 开', callback_data: 'menu:notify' },
       ],
       [
+        { text: commOn ? '📝 中文赛况 · 开' : '📝 中文赛况 · 关', callback_data: 'menu:commentary' },
         { text: '🧪 测试推送', callback_data: 'menu:test' },
       ],
       [
@@ -2030,6 +2139,7 @@ const TG_COMMANDS = [
   { command: 'results', description: '关注球队最近赛果' },
   { command: 'favs', description: '我的关注球队' },
   { command: 'live', description: '实时比分开关（开/关）' },
+  { command: 'commentary', description: '中文逐条赛况开关（开/关，默认关）' },
   { command: 'notify', description: '全部提醒开关（开/关）' },
   { command: 'site', description: '打开球赛一站通' },
   { command: 'test', description: '测试推送是否正常' },
@@ -2761,6 +2871,17 @@ async function tgHandleCallback(env, cb) {
       : '📴 *实时比分已关闭*\n比赛进行中不再推送比分变化。\n赛前提醒与赛后战报不受影响。'
     return tgEditOrSend(env, chatId, mid, text, kb)
   }
+  if (data === 'menu:commentary') {
+    const key = `tg:commentary:${chatId}`
+    const wasOn = Boolean(await env.USERS_KV.get(key))
+    if (wasOn) await env.USERS_KV.delete(key)
+    else await env.USERS_KV.put(key, '1')
+    const kb = await tgMenuKeyboard(env, chatId)
+    const text = wasOn
+      ? '📝 *中文逐条赛况已关闭*\n关注球队比赛进行中不再逐条推送赛况。\n进球/红黄牌实时比分不受影响。'
+      : '📝 *中文逐条赛况已开启*\n关注球队比赛进行中，每分钟推送最新赛况（射门、犯规、换人等，中文翻译）。\n量比较大，不想看随时再点一次关闭。'
+    return tgEditOrSend(env, chatId, mid, text, kb)
+  }
   if (data === 'menu:notify') {
     const muteKey = `tg:mute:${chatId}`
     const wasMuted = Boolean(await env.USERS_KV.get(muteKey))
@@ -2804,7 +2925,9 @@ async function tgHandleCallback(env, cb) {
 async function tgHandleWebhook(request, env, url) {
   if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot not configured' }, 404)
   const secret = url.searchParams.get('s') || request.headers.get('X-TG-Secret') || ''
-  if (secret !== env.TG_SECRET) return json({ ok: false }, 404)
+  const tgSecretToken = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || ''
+  const authed = secret === env.TG_SECRET || (env.TG_WEBHOOK_SECRET && tgSecretToken === env.TG_WEBHOOK_SECRET)
+  if (!authed) return json({ ok: false }, 404)
   let update
   try { update = await request.clone().json() } catch { return json({ ok: false }, 400) }
 
@@ -2817,6 +2940,52 @@ async function tgHandleWebhook(request, env, url) {
   if (!msg?.text) return json({ ok: true, ignored: true })
   const chatId = msg.chat?.id
   const text = String(msg.text).trim()
+
+  // 群聊只处理话题绑定命令，其余忽略（菜单/绑定码都是私聊流程）
+  if (msg.chat?.type && msg.chat.type !== 'private') {
+    const gcmd = (text.split(/\s+/)[0] || '').toLowerCase().split('@')[0]
+    if (gcmd !== '/topics' && gcmd !== '/topics_off') return json({ ok: true, ignored: true })
+    // 发送者的 user id 即其私聊 chat id，用它查网站账号绑定
+    let bind = null
+    try { bind = JSON.parse((await env.USERS_KV.get(`tg:chat:${msg.from?.id}`)) || 'null') } catch { /* ignore */ }
+    if (!bind?.userKey) {
+      return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '❌ 你还没绑定球赛一站通账号。先私聊我完成绑定，再回群里发 /topics。') })
+    }
+    if (gcmd === '/topics_off') {
+      await env.USERS_KV.delete(`tg:commgroup:${bind.userKey}`)
+      return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '✅ 已解绑话题群，中文赛况恢复推到私聊。') })
+    }
+    if (!msg.chat.is_forum) {
+      return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '❌ 这个群还没开启「话题」。群设置里打开话题（Topics），并把我设为管理员、勾上「管理话题」，再发 /topics。') })
+    }
+    await env.USERS_KV.put(`tg:commgroup:${bind.userKey}`, String(chatId))
+    // 绑话题群即视为要收赛况，顺手打开私聊侧的中文赛况开关，免得绑了却收不到
+    await env.USERS_KV.put(`tg:commentary:${msg.from?.id}`, '1')
+    // 立刻按关注球队建好话题，建不成的等比赛时再重试（期间回退私聊）
+    let user = null
+    try { user = JSON.parse((await env.USERS_KV.get(`user:${bind.userKey}`)) || 'null') } catch { /* ignore */ }
+    let zhIdx = null
+    try {
+      const snap = await tgLoadSnapshot(env)
+      if (snap?.leagues?.length) zhIdx = buildZhIndex(snap)
+    } catch { /* ignore */ }
+    const okNames = []
+    const failNames = []
+    for (const k of user?.favorites || []) {
+      const [code, teamId] = String(k).split(':')
+      if (!teamId) continue
+      const name = zhIdx?.teamZh.get(`${code}:${teamId}`) || zhIdx?.teamZhById.get(String(teamId)) || teamId
+      const threadId = await tgEnsureTopic(env, chatId, String(teamId), name)
+      ;(threadId ? okNames : failNames).push(name)
+    }
+    const lines = ['✅ 话题群绑定成功，中文赛况将按关注球队分别推到各自话题，私聊不再重复推。']
+    if (okNames.length) lines.push(`已建话题：${okNames.join('、')}`)
+    if (failNames.length) lines.push(`⚠️ 这些话题没建成：${failNames.join('、')}。请确认我是群管理员且有「管理话题」权限，然后再发一次 /topics。`)
+    if (!okNames.length && !failNames.length) lines.push('你还没有关注球队，先去球赛一站通加关注，比赛时会自动建话题。')
+    lines.push('想恢复私聊推送，在群里发 /topics_off。')
+    return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, lines.join('\n')) })
+  }
+
   const kb = await tgMenuKeyboard(env, chatId)
   // 老用户客户端上可能还留着常驻键盘，首次进来时收起来
   await tgDropLegacyKeyboard(env, chatId)
@@ -2861,6 +3030,7 @@ async function tgHandleWebhook(request, env, url) {
     '/results': 'menu:results',
     '/favs': 'menu:favs',
     '/live': 'menu:live',
+    '/commentary': 'menu:commentary',
     '/notify': 'menu:notify',
     '/test': 'menu:test',
   }
@@ -2889,6 +3059,127 @@ async function tgHandleWebhook(request, env, url) {
   }
   // 未知指令 → 回菜单，避免无反馈
   return json({ ok: true, replied: await tgSend(env.TG_BOT_TOKEN, chatId, '收到～ 下方是功能菜单 👇', { reply_markup: kb }) })
+}
+
+
+
+/* 球员英文名 -> 百科中文译名替换表（保留原文大小写，长名优先，避免短名先替换破坏长名）。
+   来源与实时比分一致：快照 roster 对齐 player-zh（英文名+生日校验），
+   roster 外球员按英文名兜底；无译名者保留英文原名，不做音译。 */
+function buildPlayerNameList(snap, zhJson) {
+  const raw = zhJson?.names || {}
+  const zhOf = (name, dob) => {
+    const hit = raw[`${name}|${dob || ''}`]
+    return hit?.zh ? String(hit.zh).replace(/\s*\([^)]*\)$/, '').trim() : ''
+  }
+  const map = new Map()
+  for (const lg of snap?.leagues || []) {
+    for (const t of lg.teams || []) {
+      for (const pl of t.roster || []) {
+        const name = pl?.name || pl?.fullName
+        if (!name) continue
+        const z = zhOf(name, pl.dob)
+        if (z && !map.has(name)) map.set(name, z)
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(raw)) {
+    const en = k.split('|')[0]?.trim()
+    const z = String(v?.zh || '').replace(/\s*\([^)]*\)$/, '').trim()
+    if (en && z && !map.has(en)) map.set(en, z)
+  }
+  return [...map.entries()].sort((a, b) => b[0].length - a[0].length)
+}
+
+function localizePlayersInText(text, playerNames) {
+  if (!playerNames?.length) return text
+  let out = text
+  for (const [en, zh] of playerNames) {
+    if (out.includes(en)) out = out.split(en).join(zh)
+  }
+  return out
+}
+
+/* NAS 上报的中文逐条赛况推送
+   matches: [{ id, league, leagueCode, home:{id,name}, away:{id,name}, lines:[{seq,text}] }]
+   lines 已在 NAS 侧翻译为中文；seq 为 commentary 条目序号，Worker 侧按场去重，
+   只推给开启了中文赛况且关注了参赛球队的 chat。首次见到某场只推最后 3 条。 */
+async function tgPushCommentary(env, matches) {
+  if (!env.TG_BOT_TOKEN) return { skipped: 'no bot token' }
+  const chats = []
+  try {
+    const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+    for (const k of listed) {
+      try {
+        const c = JSON.parse((await env.USERS_KV.get(k.name)) || 'null')
+        if (c?.userKey) chats.push({ chatId: Number(k.name.slice('tg:chat:'.length)), userKey: c.userKey })
+      } catch { /* 脏数据跳过 */ }
+    }
+  } catch (err) { console.error('[commentary] list chats failed:', err?.message) }
+  if (!chats.length) return { pushed: 0, chats: 0 }
+  // 队名中文化（与实时比分共用快照索引）；球员名按百科译名表替换
+  let playerNames = null
+  try {
+    const snap = await tgLoadSnapshot(env)
+    if (snap?.leagues?.length) {
+      const zhIdx = buildZhIndex(snap)
+      matches = (Array.isArray(matches) ? matches : []).map((m) => zhMatch(m, zhIdx))
+      try {
+        const zhObj = await env.DATA_R2.get('player-zh.json')
+        const zhJson = zhObj?.body ? JSON.parse(await new Response(zhObj.body).text()) : null
+        playerNames = buildPlayerNameList(snap, zhJson)
+      } catch (err) { console.error('[commentary] player zh failed:', err?.message) }
+    }
+  } catch (err) { console.error('[commentary] zh index failed:', err?.message) }
+
+  // 每场算出本次新增行，并推进去重水位（无论有没有人开开关都推进，避免开开关时补推一堆旧的）
+  const freshByMatch = []
+  for (const m of Array.isArray(matches) ? matches : []) {
+    const lines = (Array.isArray(m?.lines) ? m.lines : []).filter((l) => l && Number.isFinite(l.seq) && l.text)
+    if (!m?.id || !lines.length) continue
+    lines.sort((a, b) => a.seq - b.seq)
+    const key = `tg:comm:${m.id}`
+    let prev = null
+    try { prev = await env.USERS_KV.get(key) } catch { /* ignore */ }
+    const prevSeq = prev == null ? null : Number(prev)
+    const maxSeq = lines[lines.length - 1].seq
+    await env.USERS_KV.put(key, String(maxSeq), { expirationTtl: 12 * 3600 })
+    const fresh = prevSeq == null ? lines.slice(-3) : lines.filter((l) => l.seq > prevSeq)
+    if (fresh.length) freshByMatch.push({ m, fresh })
+  }
+  if (!freshByMatch.length) return { pushed: 0, chats: chats.length, changed: 0 }
+
+  let pushed = 0
+  for (const { chatId, userKey } of chats) {
+    if (!(await env.USERS_KV.get(`tg:commentary:${chatId}`))) continue
+    if (await env.USERS_KV.get(`tg:mute:${chatId}`)) continue
+    let user = null
+    try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
+    const favIds = new Set()
+    for (const k of user?.favorites || []) favIds.add(String(k).split(':')[1])
+    if (!favIds.size) continue
+    // 绑定了话题群就按关注球队分 topic 推（两队都关注则两边各一份）；没绑/失败回退私聊
+    let groupId = null
+    try { groupId = await env.USERS_KV.get(`tg:commgroup:${userKey}`) } catch { /* ignore */ }
+    for (const { m, fresh } of freshByMatch) {
+      const favTeams = [m.home, m.away].filter((t) => t && favIds.has(String(t.id ?? '')))
+      if (!favTeams.length) continue
+      const head = `📝 *${m.home?.name || ''} vs ${m.away?.name || ''}*`
+      const body = fresh.slice(-12).map((l) => localizePlayersInText(String(l.text), playerNames).replace(/[_*`\[\]\\]/g, '')).join('\n')
+      let sentToGroup = false
+      if (groupId) {
+        for (const t of favTeams) {
+          const threadId = await tgEnsureTopic(env, Number(groupId), String(t.id), t.name)
+          if (threadId && await tgSend(env.TG_BOT_TOKEN, Number(groupId), `${head}\n${body}`, { message_thread_id: threadId })) {
+            pushed++
+            sentToGroup = true
+          }
+        }
+      }
+      if (!sentToGroup && await tgSend(env.TG_BOT_TOKEN, chatId, `${head}\n${body}`)) pushed++
+    }
+  }
+  return { pushed, chats: chats.length, changed: freshByMatch.length }
 }
 
 /* NAS 上报的实时比分批量推送

@@ -829,9 +829,15 @@
     const { _retried, headers: extraHeaders, signal: userSignal, ...rest } = options
     const signal = userSignal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined)
     try {
+      let bearer = ''
+      try { bearer = sessionStorage.getItem('fmh_session_token') || '' } catch (_) { /* ignore */ }
       const res = await fetch(path, {
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', ...(extraHeaders || {}) },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+          ...(extraHeaders || {}),
+        },
         ...(signal ? { signal } : {}),
         ...rest,
       })
@@ -2816,6 +2822,7 @@
       if (e.touches && e.touches.length !== 1) return
       const target = e.target
       if (!target.closest('.drawer-handle') && !target.closest('.drawer-head')) return
+      if (target.closest('button, a, input, select, textarea')) return // 按钮点击不启动拖拽，避免吞掉 click
       const y = e.touches ? e.touches[0].clientY : e.clientY
       drag = { startY: y, lastY: y, lastT: Date.now(), dy: 0, velocity: 0 }
       els.drawer.classList.add('dragging')
@@ -4162,6 +4169,13 @@
     window.addEventListener('fmh:tma-ready', async (ev) => {
       try {
         await loadAuthSession()
+        // cookie 没存住时 /api/me 会报未登录，用 initData 换回的会话兜底，
+        // 否则点「关注球队」会误判未登录
+        const tmaUser = ev?.detail?.session?.user
+        if (!state.auth.user && tmaUser) {
+          state.auth.user = { username: tmaUser.username }
+          state.auth.favorites = new Set(tmaUser.favorites || [])
+        }
         renderAuthUI()
         renderAll()
         updateBadge()
