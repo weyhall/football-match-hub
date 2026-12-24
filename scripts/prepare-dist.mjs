@@ -3,8 +3,9 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
 
 const hash8 = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 8);

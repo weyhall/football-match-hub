@@ -64,13 +64,10 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // HTML 页面与数据快照：Network-First，离线时回退缓存
-  if (
-    req.mode === 'navigate' ||
-    url.pathname === '/' ||
-    url.pathname === '/index.html' ||
-    url.pathname.startsWith('/data/')
-  ) {
+  // HTML 页面与数据快照：Network-First，离线时分别回退缓存
+  const isHtml = req.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html'
+  const isData = url.pathname.startsWith('/data/')
+  if (isHtml || isData) {
     event.respondWith(
       fetch(req)
         .then((res) => {
@@ -80,7 +77,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res
         })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match('/'))),
+        .catch(() => caches.match(req).then((cached) => cached || (isHtml ? caches.match('/') : Response.error()))),
     )
   }
 })

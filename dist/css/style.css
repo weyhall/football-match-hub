@@ -3221,7 +3221,7 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
     border-radius: var(--r-full);
     background: var(--line-strong);
   }
-  .drawer-head { padding: var(--sp-2) var(--card-pad-x) var(--sp-3); }
+  .drawer-head { padding: var(--sp-2) var(--card-pad-x) var(--sp-3); touch-action: none; }
   .drawer-head .close-btn { width: 40px; height: 40px; font-size: var(--fs-24); position: relative; }
   .drawer-head .close-btn::after { content: ""; position: absolute; inset: -4px; }
   .modal { width: calc(100vw - 20px); max-height: calc(100dvh - 30px); }
@@ -3592,4 +3592,36 @@ html.tma .matchday-strip {
 }
 @media (prefers-reduced-motion: reduce) {
   .match.match-flash { animation: none; box-shadow: inset 0 0 0 2px var(--brand); }
+}
+
+/* ==================================================================
+   移动端紧凑化（2026-12-20）：固定区太高、滚动区太小
+   顶栏改静态随页滚走（搜索/账号在页首仍在），只留比赛日条吸顶；
+   比赛日条三行压扁、底部 Dock 瘦身，滚动可视区多出约 170px。
+   ================================================================== */
+@media (max-width: 760px) {
+  .topbar { position: static; }
+  .sel-panel { top: 0; }
+  .sel-panel .panel-head { min-height: 0; padding: 5px var(--card-pad-x); flex-wrap: nowrap; }
+  .sel-panel .head-left { display: none; }
+  .sel-head-right { padding: 0; width: 100%; justify-content: space-between; flex-wrap: nowrap; }
+  .seg-btn { height: 30px; min-height: 30px; padding: 0 10px; }
+  .nav-btn { width: 30px; height: 30px; }
+  .matchday-strip { padding: 4px var(--card-pad-x); gap: 3px; }
+  .md-chip { padding: 3px 2px; gap: 0; }
+  .md-day { font-size: var(--fs-14); }
+  /* 月份文字隐藏，只留场次徽标（月份在日期摘要里有） */
+  .md-mon { font-size: 0; line-height: 1; }
+  .md-cnt { font-size: var(--fs-10); }
+  .sel-subbar { padding: 4px var(--card-pad-x); flex-wrap: nowrap; }
+  .sel-sub-left { flex-wrap: nowrap; min-width: 0; }
+  .date-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .date-picker { height: 28px; min-height: 28px; width: 120px; padding: 0 4px; flex: none; }
+  .today-btn { height: 28px; min-height: 28px; padding: 0 8px; flex: none; }
+  .mobile-dock { padding: 4px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .dock-item { min-height: 44px; }
+  .dock-num { display: none; }
+  .layout { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+  .fav-teams-board { padding: 10px; gap: 10px; }
+  .fav-team-card { padding: 10px; gap: 6px; }
 }

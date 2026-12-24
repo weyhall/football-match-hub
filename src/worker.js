@@ -1,4 +1,4 @@
-import { createD1KV, migrateKvToD1 } from './d1kv.js'
+import { createD1KV, migrateKvToD1, purgeExpiredKv } from './d1kv.js'
 
 const SESSION_COOKIE = 'fmh_session'
 const SESSION_TTL = 60 * 60 * 24 * 30 // 30 days
@@ -107,6 +107,25 @@ async function hmacSha256Raw(keyBytes, msgBytes) {
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, msgBytes))
 }
 
+async function timingSafeSecretEqual(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !provided || !expected) return false
+  const enc = new TextEncoder()
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(provided)),
+    crypto.subtle.digest('SHA-256', enc.encode(expected)),
+  ])
+  return crypto.subtle.timingSafeEqual(a, b)
+}
+
+async function isTgSecretValid(provided, env) {
+  return timingSafeSecretEqual(provided, env.TG_SECRET)
+}
+
+async function isCommentarySecretValid(provided, env) {
+  return (await timingSafeSecretEqual(provided, env.TG_SECRET))
+    || (await timingSafeSecretEqual(provided, env.TG_COMMENTARY_SECRET))
+}
+
 async function verifyTgInitData(initData, botToken, maxAgeSec = 86400) {
   if (typeof initData !== 'string' || !initData) return { ok: false, error: 'empty initData' }
   if (!botToken) return { ok: false, error: 'bot token 未配置' }
@@ -124,11 +143,10 @@ async function verifyTgInitData(initData, botToken, maxAgeSec = 86400) {
   const secret = await hmacSha256Raw(enc.encode('WebAppData'), enc.encode(botToken))
   const expected = await hmacSha256Raw(secret, enc.encode(dataCheckString))
   const expectedHex = toHex(expected)
-  // 定长比较，避免时序侧信道
-  if (expectedHex.length !== hash.length) return { ok: false, error: 'hash 长度不符' }
-  let diff = 0
-  for (let i = 0; i < expectedHex.length; i++) diff |= expectedHex.charCodeAt(i) ^ hash.charCodeAt(i)
-  if (diff !== 0) return { ok: false, error: 'hash 校验失败' }
+  // 定长比较，避免时序侧信道（经 SHA-256 归一化长度）
+  if (!(await timingSafeSecretEqual(hash.toLowerCase(), expectedHex))) {
+    return { ok: false, error: 'hash 校验失败' }
+  }
 
   // 防重放：auth_date 不能太久远
   const authDate = Number(params.get('auth_date') || 0)
@@ -264,6 +282,21 @@ async function getAuthedUser(request, env) {
   }
 }
 
+function normalizeEtagToken(tag) {
+  return String(tag || '').trim().replace(/^W\//i, '')
+}
+
+function etagMatches(inm, etag) {
+  if (!inm || !etag) return false
+  const target = normalizeEtagToken(etag)
+  if (!target) return false
+  for (const part of String(inm).split(',')) {
+    const t = part.trim()
+    if (t === '*' || normalizeEtagToken(t) === target) return true
+  }
+  return false
+}
+
 /* ---------- R2 静态数据托管（含 Cloudflare Edge Cache） ---------- */
 async function serveDataFromR2(request, env, key, ctx) {
   if (!env.DATA_R2) return env.ASSETS.fetch(request)
@@ -277,7 +310,7 @@ async function serveDataFromR2(request, env, key, ctx) {
       if (cached) {
         const etag = cached.headers.get('ETag')
         const inm = request.headers.get('If-None-Match')
-        if (inm && etag && inm === etag) {
+        if (etagMatches(inm, etag)) {
           return new Response(null, {
             status: 304,
             headers: {
@@ -295,11 +328,23 @@ async function serveDataFromR2(request, env, key, ctx) {
   } catch (_) { /* 本地/无 Cache API 环境回退直读 R2 */ }
 
   try {
-    const obj = await env.DATA_R2.get(key)
+    const inm = request.headers.get('If-None-Match')
+    const singleInm = inm && !inm.includes(',') && inm.trim() !== '*' ? normalizeEtagToken(inm) : ''
+    const obj = await env.DATA_R2.get(key, singleInm ? { onlyIf: { etagDoesNotMatch: singleInm } } : undefined)
     if (!obj) return env.ASSETS.fetch(request)
     const etag = obj.httpEtag
-    const inm = request.headers.get('If-None-Match')
-    if (inm && etag && inm === etag) {
+    if (inm && (!('body' in obj) || !obj.body)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ...(etag ? { ETag: etag } : {}),
+          'Cache-Control': 'public, max-age=300',
+          'X-Storage-Source': 'r2',
+        },
+      })
+    }
+    if (etagMatches(inm, etag)) {
+      obj.body?.cancel?.().catch(() => {})
       return new Response(null, {
         status: 304,
         headers: {
@@ -1221,7 +1266,8 @@ async function routeApi(request, env, url) {
 
   if (url.pathname === '/api/logout' && method === 'POST') {
     const cookies = parseCookies(request)
-    const token = cookies[SESSION_COOKIE]
+    const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+    const token = cookies[SESSION_COOKIE] || bearer
     if (token) {
       const tokenHash = await sha256Hex(token)
       await env.USERS_KV.delete(`session:${tokenHash}`)
@@ -1344,7 +1390,7 @@ async function routeApi(request, env, url) {
     return tgHandleWebhook(request, env, url)
   }
   if (url.pathname === '/api/tg/tick' && method === 'GET') {
-    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     return json({ ok: true, ...(await tgRunTick(env)) })
   }
   if (url.pathname === '/api/tg/bind-link' && method === 'POST') {
@@ -1370,7 +1416,7 @@ async function routeApi(request, env, url) {
   /* NAS 上报实时比分 → 立即比对并推送（抓取在 NAS，推送在 Worker） */
   if (url.pathname === '/api/tg/commentary' && method === 'POST') {
     const sParam = url.searchParams.get('s')
-    if (sParam !== env.TG_SECRET && !(env.TG_COMMENTARY_SECRET && sParam === env.TG_COMMENTARY_SECRET)) return json({ ok: false }, 404)
+    if (!(await isCommentarySecretValid(sParam, env))) return json({ ok: false }, 404)
     const body = await readJsonBody(request)
     const matches = Array.isArray(body?.matches) ? body.matches : null
     if (!matches) return json({ ok: false, error: 'matches 必须是数组' }, 400)
@@ -1380,7 +1426,7 @@ async function routeApi(request, env, url) {
   /* 中文赛况分推诊断（不回 chat/group id 原值，只回状态） */
   if (url.pathname === '/api/admin/commentary-status' && method === 'GET') {
     const sParam = url.searchParams.get('s')
-    if (!(env.TG_COMMENTARY_SECRET && sParam === env.TG_COMMENTARY_SECRET)) return json({ ok: false }, 404)
+    if (!(await timingSafeSecretEqual(sParam, env.TG_COMMENTARY_SECRET))) return json({ ok: false }, 404)
     const out = []
     try {
       const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
@@ -1408,7 +1454,7 @@ async function routeApi(request, env, url) {
     return json({ ok: true, chats: out })
   }
   if (url.pathname === '/api/tg/live' && method === 'POST') {
-    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     const body = await readJsonBody(request)
     const matches = Array.isArray(body?.matches) ? body.matches : null
     if (!matches) return json({ ok: false, error: 'matches 必须是数组' }, 400)
@@ -1420,7 +1466,7 @@ async function routeApi(request, env, url) {
      GET /api/admin/setup-tma?s=<TG_SECRET>&mode=webapp&url= → 菜单键直接打开 Mini App
      GET /api/admin/setup-tma?s=<TG_SECRET>&chat=<chatId>     → 只改某个 chat */
   if (url.pathname === '/api/admin/setup-tma' && method === 'GET') {
-    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot token 未配置' }, 400)
 
     /* audit=1：只读，不改任何设置。看「默认」和「某 chat」各是什么，排查为什么没生效 */
@@ -1524,7 +1570,7 @@ async function routeApi(request, env, url) {
      避免轮换 TG_SECRET 影响 NAS 上报与 GitHub tick 的既有链路）
      GET /api/admin/setup-webhook?s=<TG_WEBHOOK_SECRET> */
   if (url.pathname === '/api/admin/setup-webhook' && method === 'GET') {
-    if (!env.TG_WEBHOOK_SECRET || url.searchParams.get('s') !== env.TG_WEBHOOK_SECRET) return json({ ok: false }, 404)
+    if (!(await timingSafeSecretEqual(url.searchParams.get('s'), env.TG_WEBHOOK_SECRET))) return json({ ok: false }, 404)
     if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot token 未配置' }, 400)
     const hookRes = await fetch(`${TG_API}/bot${env.TG_BOT_TOKEN}/setWebhook`, {
       method: 'POST',
@@ -1552,7 +1598,7 @@ async function routeApi(request, env, url) {
      常见故障：TG_SECRET 轮换后忘了重设 webhook，Telegram 仍用旧 s 打过来 → Worker 返回 404
      → 用户点按钮「没反应」（pending_update_count 会一直涨，last_error 显示 404）*/
   if (url.pathname === '/api/tg/diag' && method === 'GET') {
-    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot token 未配置' }, 400)
     const chatId = Number(url.searchParams.get('chat') || 0)
     const fix = url.searchParams.get('fix') === '1'
@@ -1608,7 +1654,7 @@ async function routeApi(request, env, url) {
      只改已存在场次的比分/状态，不动其他字段；找不到的 id 忽略。
      这样网页端的进行中比分也能跟着每分钟更新，不依赖 GitHub Actions 的 cron。 */
   if (url.pathname === '/api/admin/patch-snapshot' && method === 'POST') {
-    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     if (!env.DATA_R2) return json({ ok: false, error: 'R2 未绑定' }, 400)
     const body = await readJsonBody(request)
     const matches = Array.isArray(body?.matches) ? body.matches : null
@@ -1617,7 +1663,7 @@ async function routeApi(request, env, url) {
     let snap = null
     try {
       const obj = await env.DATA_R2.get('snapshot.json')
-      if (obj?.body) snap = JSON.parse(await new Response(obj.body).text())
+      if (obj?.body) snap = await obj.json()
     } catch (err) { console.error('[patch] read snapshot failed:', err?.message) }
     if (!snap?.leagues?.length) return json({ ok: false, error: '快照不存在' }, 400)
 
@@ -1680,7 +1726,7 @@ async function routeApi(request, env, url) {
     let lite = null
     try {
       const obj = await env.DATA_R2.get('snapshot-lite.json')
-      if (obj?.body) lite = JSON.parse(await new Response(obj.body).text())
+      if (obj?.body) lite = await obj.json()
     } catch { /* 没有 lite 就跳过 */ }
     const litePatched = lite ? applyPatch(lite) : { n: 0 }
     if (lite) lite.generatedAt = snap.generatedAt
@@ -1698,7 +1744,7 @@ async function routeApi(request, env, url) {
     })
   }
   if (url.pathname === '/api/admin/push-snapshot' && method === 'POST') {
-    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     if (!env.DATA_R2) return json({ ok: false, error: 'R2 未绑定' }, 400)
     const body = await readJsonBody(request)
     if (!body?.snapshot?.leagues?.length) return json({ ok: false, error: '快照格式无效' }, 400)
@@ -1714,12 +1760,13 @@ async function routeApi(request, env, url) {
     return json({ ok: true, bytes: payload.length, generatedAt: body.snapshot.generatedAt })
   }
   if (url.pathname === '/api/admin/migrate-kv' && method === 'POST') {
-    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     if (!env.DB || !env.LEGACY_KV) return json({ ok: false, error: 'DB 或 LEGACY_KV 未绑定' }, 400)
     const r = await migrateKvToD1(env.DB, env.LEGACY_KV)
     return json({ ok: true, ...r })
   }
-  if (url.pathname === '/api/tg/debug-results' && method === 'GET') {    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+  if (url.pathname === '/api/tg/debug-results' && method === 'GET') {
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     const chatId = url.searchParams.get('chat')
     const diag = []
     const r = await tgResultsText(env, chatId, diag)
@@ -1728,7 +1775,7 @@ async function routeApi(request, env, url) {
   /* 调试用：只渲染文本不发送，便于核对菜单输出
      ?s=&chat=&menu=today|favs|results|team&league=<code>&team=<id> */
   if (url.pathname === '/api/tg/debug-text' && method === 'GET') {
-    if (url.searchParams.get('s') !== env.TG_SECRET) return json({ ok: false }, 404)
+    if (!(await isTgSecretValid(url.searchParams.get('s'), env))) return json({ ok: false }, 404)
     const chatId = url.searchParams.get('chat')
     const which = url.searchParams.get('menu') || 'today'
     if (which === 'team') {
@@ -1890,6 +1937,10 @@ async function runScheduledSync(env) {
   } catch (err) {
     console.error('[cron] uefa standings sync failed:', err?.message)
   }
+  let d1Purged = null
+  if (env.DB) {
+    d1Purged = await purgeExpiredKv(env.DB)
+  }
 
   const summary = {
     at: new Date().toISOString(),
@@ -1897,6 +1948,7 @@ async function runScheduledSync(env) {
     durationMs: Date.now() - started,
     openfootball,
     uefaStandings,
+    ...(d1Purged ? { d1Purged } : {}),
   }
   console.log('[cron] sync summary:', JSON.stringify(summary))
   if (env.USERS_KV) {
@@ -1933,6 +1985,7 @@ async function tgSend(token, chatId, text, extra = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'Markdown', ...extra }),
+      signal: AbortSignal.timeout(8000),
     })
     if (!res.ok) console.error('[tg] send failed', res.status, (await res.text().catch(() => '')).slice(0, 160))
     return res.ok
@@ -1948,6 +2001,7 @@ async function tgApi(token, method, payload) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
     })
     const data = await res.json().catch(() => null)
     if (!res.ok || !data?.ok) {
@@ -1985,6 +2039,7 @@ async function tgAnswer(token, cbId) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ callback_query_id: cbId }),
+      signal: AbortSignal.timeout(8000),
     })
     // 之前这里静默吞掉失败：cbId 非法时 Telegram 返回 400，按钮会一直转圈
     if (!res.ok) console.error('[tg] answerCallbackQuery failed', res.status, (await res.text().catch(() => '')).slice(0, 160))
@@ -2164,6 +2219,7 @@ async function tgEditOrSend(env, chatId, messageId, text, replyMarkup) {
           parse_mode: 'Markdown',
           ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
         }),
+        signal: AbortSignal.timeout(8000),
       })
       if (res.ok) return true
       const body = (await res.text().catch(() => '')).slice(0, 200)
@@ -2180,6 +2236,7 @@ async function tgEditOrSend(env, chatId, messageId, text, replyMarkup) {
             text: plain,
             ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           }),
+          signal: AbortSignal.timeout(8000),
         })
         if (res2.ok) return true
         console.error('[tg] editMessageText plain retry failed', res2.status, (await res2.text().catch(() => '')).slice(0, 200))
@@ -2205,7 +2262,7 @@ async function tgLoadSnapshot(env) {
   try {
     const obj = await env.DATA_R2.get('snapshot.json')
     if (!obj?.body) return null
-    return JSON.parse(await new Response(obj.body).text())
+    return await obj.json()
   } catch { return null }
 }
 
@@ -2736,7 +2793,7 @@ async function tgResultsText(env, chatId, diag) {
   try {
     const zhObj = await env.DATA_R2.get('player-zh.json')
     if (zhObj?.body) {
-      const json = JSON.parse(await new Response(zhObj.body).text())
+      const json = await zhObj.json()
       // 结构：{ names: { "英文名|生日": { zh: "中文名" }, ... } }
       for (const [k, v] of Object.entries(json?.names || {})) {
         const en = k.split('|')[0]?.trim().toLowerCase()
@@ -2926,7 +2983,8 @@ async function tgHandleWebhook(request, env, url) {
   if (!env.TG_BOT_TOKEN) return json({ ok: false, error: 'bot not configured' }, 404)
   const secret = url.searchParams.get('s') || request.headers.get('X-TG-Secret') || ''
   const tgSecretToken = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || ''
-  const authed = secret === env.TG_SECRET || (env.TG_WEBHOOK_SECRET && tgSecretToken === env.TG_WEBHOOK_SECRET)
+  const authed = (await isTgSecretValid(secret, env))
+    || (await timingSafeSecretEqual(tgSecretToken, env.TG_WEBHOOK_SECRET))
   if (!authed) return json({ ok: false }, 404)
   let update
   try { update = await request.clone().json() } catch { return json({ ok: false }, 400) }
@@ -3106,33 +3164,9 @@ function localizePlayersInText(text, playerNames) {
    只推给开启了中文赛况且关注了参赛球队的 chat。首次见到某场只推最后 3 条。 */
 async function tgPushCommentary(env, matches) {
   if (!env.TG_BOT_TOKEN) return { skipped: 'no bot token' }
-  const chats = []
-  try {
-    const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
-    for (const k of listed) {
-      try {
-        const c = JSON.parse((await env.USERS_KV.get(k.name)) || 'null')
-        if (c?.userKey) chats.push({ chatId: Number(k.name.slice('tg:chat:'.length)), userKey: c.userKey })
-      } catch { /* 脏数据跳过 */ }
-    }
-  } catch (err) { console.error('[commentary] list chats failed:', err?.message) }
-  if (!chats.length) return { pushed: 0, chats: 0 }
-  // 队名中文化（与实时比分共用快照索引）；球员名按百科译名表替换
-  let playerNames = null
-  try {
-    const snap = await tgLoadSnapshot(env)
-    if (snap?.leagues?.length) {
-      const zhIdx = buildZhIndex(snap)
-      matches = (Array.isArray(matches) ? matches : []).map((m) => zhMatch(m, zhIdx))
-      try {
-        const zhObj = await env.DATA_R2.get('player-zh.json')
-        const zhJson = zhObj?.body ? JSON.parse(await new Response(zhObj.body).text()) : null
-        playerNames = buildPlayerNameList(snap, zhJson)
-      } catch (err) { console.error('[commentary] player zh failed:', err?.message) }
-    }
-  } catch (err) { console.error('[commentary] zh index failed:', err?.message) }
 
-  // 每场算出本次新增行，并推进去重水位（无论有没有人开开关都推进，避免开开关时补推一堆旧的）
+  // 1) 先计算本批新增行并推进去重水位（无论有没有人开开关都推进，避免开开关时补推一堆旧的）
+  //    若无新增行，直接返回，避免无意义拉取聊天列表和 3.5MB 快照
   const freshByMatch = []
   for (const m of Array.isArray(matches) ? matches : []) {
     const lines = (Array.isArray(m?.lines) ? m.lines : []).filter((l) => l && Number.isFinite(l.seq) && l.text)
@@ -3147,12 +3181,44 @@ async function tgPushCommentary(env, matches) {
     const fresh = prevSeq == null ? lines.slice(-3) : lines.filter((l) => l.seq > prevSeq)
     if (fresh.length) freshByMatch.push({ m, fresh })
   }
-  if (!freshByMatch.length) return { pushed: 0, chats: chats.length, changed: 0 }
+  if (!freshByMatch.length) return { pushed: 0, chats: 0, changed: 0 }
+
+  // 2) 列出并过滤已开启中文赛况且未静音的 chat；无人订阅时不加载快照
+  const chats = []
+  let totalChats = 0
+  try {
+    const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
+    for (const k of listed) {
+      try {
+        const c = JSON.parse((await env.USERS_KV.get(k.name)) || 'null')
+        if (!c?.userKey) continue
+        totalChats++
+        const chatId = Number(k.name.slice('tg:chat:'.length))
+        if (!(await env.USERS_KV.get(`tg:commentary:${chatId}`))) continue
+        if (await env.USERS_KV.get(`tg:mute:${chatId}`)) continue
+        chats.push({ chatId, userKey: c.userKey })
+      } catch { /* 脏数据跳过 */ }
+    }
+  } catch (err) { console.error('[commentary] list chats failed:', err?.message) }
+  if (!chats.length) return { pushed: 0, chats: totalChats, changed: freshByMatch.length }
+
+  // 3) 仅在既有新行又有订阅者时才加载快照与球员译名表
+  let playerNames = null
+  try {
+    const snap = await tgLoadSnapshot(env)
+    if (snap?.leagues?.length) {
+      const zhIdx = buildZhIndex(snap)
+      for (const item of freshByMatch) item.m = zhMatch(item.m, zhIdx)
+      try {
+        const zhObj = await env.DATA_R2.get('player-zh.json')
+        const zhJson = zhObj?.body ? await zhObj.json() : null
+        playerNames = buildPlayerNameList(snap, zhJson)
+      } catch (err) { console.error('[commentary] player zh failed:', err?.message) }
+    }
+  } catch (err) { console.error('[commentary] zh index failed:', err?.message) }
 
   let pushed = 0
   for (const { chatId, userKey } of chats) {
-    if (!(await env.USERS_KV.get(`tg:commentary:${chatId}`))) continue
-    if (await env.USERS_KV.get(`tg:mute:${chatId}`)) continue
     let user = null
     try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
     const favIds = new Set()
@@ -3179,7 +3245,7 @@ async function tgPushCommentary(env, matches) {
       if (!sentToGroup && await tgSend(env.TG_BOT_TOKEN, chatId, `${head}\n${body}`)) pushed++
     }
   }
-  return { pushed, chats: chats.length, changed: freshByMatch.length }
+  return { pushed, chats: totalChats, changed: freshByMatch.length }
 }
 
 /* NAS 上报的实时比分批量推送
@@ -3198,7 +3264,7 @@ async function tgPushLiveBatch(env, matches) {
       zhIdx = buildZhIndex(snap)
       try {
         const zhObj = await env.DATA_R2.get('player-zh.json')
-        const zhJson = zhObj?.body ? JSON.parse(await new Response(zhObj.body).text()) : null
+        const zhJson = zhObj?.body ? await zhObj.json() : null
         pIdx = buildPlayerZhIndex(snap, zhJson)
       } catch (err) { console.error('[live] player zh index failed:', err?.message) }
     }
@@ -3350,14 +3416,14 @@ async function tgRunTick(env) {
   let snap = null
   try {
     const obj = await env.DATA_R2.get('snapshot.json')
-    if (obj?.body) snap = JSON.parse(await new Response(obj.body).text())
+    if (obj?.body) snap = await obj.json()
   } catch (err) { console.error('[tg] snapshot read failed:', err?.message) }
   if (!snap?.leagues?.length) return { skipped: 'no snapshot' }
   const zhMap = new Map()
   try {
     const zhObj = await env.DATA_R2.get('player-zh.json')
     if (zhObj?.body) {
-      const json = JSON.parse(await new Response(zhObj.body).text())
+      const json = await zhObj.json()
       // 结构：{ names: { "英文名|生日": { zh: "中文名" }, ... } }
       for (const [k, v] of Object.entries(json?.names || {})) {
         const en = k.split('|')[0]?.trim().toLowerCase()

@@ -124,6 +124,10 @@
       })
       .then(function (data) {
         session = data
+        // WebView 可能不保存 cookie，把会话令牌存 sessionStorage 供 API 用 Bearer 兜底
+        try {
+          if (data && data.sessionToken) sessionStorage.setItem('fmh_session_token', data.sessionToken)
+        } catch (e) {}
         emit()
         return data
       })

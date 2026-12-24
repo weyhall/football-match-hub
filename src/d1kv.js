@@ -11,15 +11,24 @@ const SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS kv_store (
   expires_at INTEGER
 )`
 
-let schemaReady = false
+let schemaPromise = null
 async function ensureSchema(db) {
-  if (schemaReady) return
+  if (!schemaPromise) {
+    schemaPromise = db
+      .batch([
+        db.prepare(SCHEMA_SQL),
+        db.prepare('CREATE INDEX IF NOT EXISTS idx_kv_expires ON kv_store(expires_at)'),
+      ])
+      .catch((err) => {
+        schemaPromise = null
+        console.error('[d1] schema init failed:', err?.message)
+        throw err
+      })
+  }
   try {
-    await db.prepare(SCHEMA_SQL).run()
-    await db.prepare('CREATE INDEX IF NOT EXISTS idx_kv_expires ON kv_store(expires_at)').run()
-    schemaReady = true
-  } catch (err) {
-    console.error('[d1] schema init failed:', err?.message)
+    await schemaPromise
+  } catch {
+    // 已记录日志，保持与其他操作一致的降级行为
   }
 }
 
@@ -94,16 +103,23 @@ export function createD1KV(db, legacyKV) {
       try {
         await ensureSchema(db)
         const offset = cursor ? Number(cursor) : 0
-        const rows = await db
-          .prepare('SELECT k, expires_at FROM kv_store WHERE k LIKE ? ORDER BY k LIMIT ? OFFSET ?')
-          .bind(`${prefix}%`, limit, offset)
-          .all()
         const now = nowSec()
-        const keys = (rows.results || [])
-          .filter((r) => !r.expires_at || r.expires_at > now)
-          .map((r) => (r.expires_at ? { name: r.k, expiration: r.expires_at } : { name: r.k }))
-        const total = (rows.results || []).length
-        const listComplete = total < limit
+        let rows
+        if (prefix) {
+          const upperBound = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)
+          rows = await db
+            .prepare('SELECT k, expires_at FROM kv_store WHERE k >= ? AND k < ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY k LIMIT ? OFFSET ?')
+            .bind(prefix, upperBound, now, limit, offset)
+            .all()
+        } else {
+          rows = await db
+            .prepare('SELECT k, expires_at FROM kv_store WHERE (expires_at IS NULL OR expires_at > ?) ORDER BY k LIMIT ? OFFSET ?')
+            .bind(now, limit, offset)
+            .all()
+        }
+        const results = rows.results || []
+        const keys = results.map((r) => (r.expires_at ? { name: r.k, expiration: r.expires_at } : { name: r.k }))
+        const listComplete = results.length < limit
         return {
           keys,
           list_complete: listComplete,
@@ -111,7 +127,7 @@ export function createD1KV(db, legacyKV) {
         }
       } catch (err) {
         console.error('[d1kv] list failed:', prefix, err?.message)
-        if (legacyKV) { try { return await legacyKV.list({ prefix, limit }) } catch { /* ignore */ } }
+        if (legacyKV) { try { return await legacyKV.list({ prefix, limit, cursor }) } catch { /* ignore */ } }
         return { keys: [], list_complete: true }
       }
     },
@@ -142,4 +158,21 @@ export async function migrateKvToD1(db, legacyKV, prefixes = ['user:', 'tg:', 's
     } while (cursor)
   }
   return { copied }
+}
+
+/**
+ * 清理已过期的 KV 记录（建议在定时任务中调用）
+ */
+export async function purgeExpiredKv(db) {
+  try {
+    await ensureSchema(db)
+    const res = await db
+      .prepare('DELETE FROM kv_store WHERE expires_at IS NOT NULL AND expires_at <= ?')
+      .bind(nowSec())
+      .run()
+    return { deleted: res?.meta?.changes ?? 0 }
+  } catch (err) {
+    console.error('[d1kv] purgeExpiredKv failed:', err?.message)
+    return { deleted: 0 }
+  }
 }

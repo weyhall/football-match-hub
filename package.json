@@ -1,5 +1,16 @@
 {
+  "name": "football-match-hub",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/prepare-dist.mjs",
+    "dev": "wrangler dev",
+    "deploy": "node scripts/prepare-dist.mjs && wrangler deploy",
+    "check": "node --check src/worker.js && node --check src/d1kv.js && node --check js/app.js && node --check js/tma.js && node --check sw.js && node --check scripts/prepare-dist.mjs"
+  },
   "dependencies": {
     "opencc-js": "^1.4.2"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   }
 }

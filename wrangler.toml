@@ -1,7 +1,7 @@
 name = "football-match-hub"
 account_id = "e9c0c6f7c7a57d1fab7a2e29a2e5fa28"
 main = "src/worker.js"
-compatibility_date = "2026-12-08"
+compatibility_date = "2026-12-24"
 workers_dev = true
 
 routes = [
@@ -10,6 +10,14 @@ routes = [
 
 [observability]
 enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
 
 [triggers]
 crons = ["0 20 * * *"]

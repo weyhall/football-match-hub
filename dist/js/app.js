@@ -825,13 +825,34 @@
   }
 
   /* ---------- 账号与关注 API ---------- */
+  function createFetchSignal(parentSignal, timeoutMs = 10000) {
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.any && AbortSignal.timeout) {
+      return { signal: AbortSignal.any([parentSignal, AbortSignal.timeout(timeoutMs)]), cleanup: () => {} }
+    }
+    const ctrl = new AbortController()
+    const onAbort = () => ctrl.abort()
+    if (parentSignal?.aborted) ctrl.abort()
+    else parentSignal?.addEventListener('abort', onAbort, { once: true })
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+    return {
+      signal: ctrl.signal,
+      cleanup: () => { clearTimeout(timer); parentSignal?.removeEventListener('abort', onAbort) },
+    }
+  }
+
   async function apiFetch(path, options = {}) {
     const { _retried, headers: extraHeaders, signal: userSignal, ...rest } = options
     const signal = userSignal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined)
     try {
+      let bearer = ''
+      try { bearer = sessionStorage.getItem('fmh_session_token') || '' } catch (_) { /* ignore */ }
       const res = await fetch(path, {
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', ...(extraHeaders || {}) },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+          ...(extraHeaders || {}),
+        },
         ...(signal ? { signal } : {}),
         ...rest,
       })
@@ -1021,6 +1042,7 @@
     try {
       await apiFetch('/api/logout', { method: 'POST' })
     } catch (_) { /* 忽略 */ }
+    try { sessionStorage.removeItem('fmh_session_token') } catch (_) { /* 忽略 */ }
     state.auth.user = null
     state.auth.favorites = new Set()
     rebuildDateIndexes()
@@ -1111,8 +1133,8 @@
     els.tgBindBox.hidden = false
     els.tgLink.textContent = '点击下方按钮生成'
     try {
-      const res = await fetch('/api/tg/status', { credentials: 'same-origin' })
-      const data = await res.json()
+      const { ok, data } = await apiFetch('/api/tg/status')
+      if (!ok || !data) throw new Error('status failed')
       if (data.botUsername) {
         state.tgBotUsername = data.botUsername
       }
@@ -1138,14 +1160,11 @@
     els.tgGenLink.disabled = true
     els.tgGenLink.textContent = '生成中…'
     try {
-      const res = await fetch('/api/tg/bind-link', {
+      const { ok, data } = await apiFetch('/api/tg/bind-link', {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
         body: '{}',
       })
-      const data = await res.json()
-      if (!res.ok || !data.token) throw new Error(data.error || '生成失败')
+      if (!ok || !data?.token) throw new Error(data?.error || '生成失败')
       const username = state.tgBotUsername || data.botUsername || ''
       const link = username
         ? `https://t.me/${username}?start=${data.token}`
@@ -2816,6 +2835,7 @@
       if (e.touches && e.touches.length !== 1) return
       const target = e.target
       if (!target.closest('.drawer-handle') && !target.closest('.drawer-head')) return
+      if (target.closest('button, a, input, select, textarea')) return // 按钮点击不启动拖拽，避免吞掉 click
       const y = e.touches ? e.touches[0].clientY : e.clientY
       drag = { startY: y, lastY: y, lastT: Date.now(), dy: 0, velocity: 0 }
       els.drawer.classList.add('dragging')
@@ -3146,9 +3166,14 @@
 
     try {
       const fetchJson = async (url) => {
-        const res = await fetch(url, { signal: AbortSignal.any([refreshController.signal, AbortSignal.timeout(10000)]) })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return res.json()
+        const { signal, cleanup } = createFetchSignal(refreshController.signal, 10000)
+        try {
+          const res = await fetch(url, { signal })
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          return await res.json()
+        } finally {
+          cleanup()
+        }
       }
 
       const singleLeague = state.league !== 'all' && state.league !== 'fav' ? getLeague() : null
@@ -3409,13 +3434,11 @@
     btn.disabled = true
     btn.textContent = '同步中…'
     try {
-      const res = await fetch('/api/sync/run', {
+      const { ok, status, data } = await apiFetch('/api/sync/run', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: '{}',
       })
-      const data = await res.json()
-      if (!res.ok || !data.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+      if (!ok || !data?.ok) throw new Error(data?.error || `HTTP ${status}`)
       const s = data.summary || {}
       const parts = []
       if (s.openfootball?.ok) parts.push(`赛程 ${s.openfootball.totalMatches} 场`)
@@ -3934,13 +3957,12 @@
     els.tgGenLink.addEventListener('click', genTgBindLink)
     els.tgUnbindBtn.addEventListener('click', async () => {
       try {
-        const res = await fetch('/api/tg/unbind', { method: 'POST', credentials: 'same-origin' })
-        const data = await res.json()
-        if (res.ok) {
+        const { ok, data } = await apiFetch('/api/tg/unbind', { method: 'POST' })
+        if (ok) {
           showToast('已解绑')
           closeTgModal()
         } else {
-          showToast(data.error || '解绑失败')
+          showToast(data?.error || '解绑失败')
         }
       } catch {
         showToast('解绑请求失败')
@@ -4162,6 +4184,13 @@
     window.addEventListener('fmh:tma-ready', async (ev) => {
       try {
         await loadAuthSession()
+        // cookie 没存住时 /api/me 会报未登录，用 initData 换回的会话兜底，
+        // 否则点「关注球队」会误判未登录
+        const tmaUser = ev?.detail?.session?.user
+        if (!state.auth.user && tmaUser) {
+          state.auth.user = { username: tmaUser.username }
+          state.auth.favorites = new Set(tmaUser.favorites || [])
+        }
         renderAuthUI()
         renderAll()
         updateBadge()
