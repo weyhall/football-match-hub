@@ -1151,9 +1151,284 @@ async function checkAuthRateLimit(request, env, action) {
   }
 }
 
-async function handleApi(request, env, url) {
+/* ---------- 资讯频道（新浪体育国际足球 roll 接口 + 图片代理 + 正文提取） ---------- */
+const SINA_NEWS_API = 'https://feed.mix.sina.com.cn/api/roll/get'
+const SINA_IMG_HOST_OK = (host) => host === 'sinaimg.cn' || host.endsWith('.sinaimg.cn')
+const SINA_ARTICLE_HOSTS = new Set(['sports.sina.com.cn', 'sports.sina.cn', 'lotto.sina.cn'])
+
+function toHttpsUrl(raw) {
+  if (typeof raw !== 'string') return ''
+  const s = raw.trim()
+  if (!s) return ''
+  if (s.startsWith('//')) return `https:${s}`
+  if (s.startsWith('http://')) return `https://${s.slice(7)}`
+  return s
+}
+
+function proxySinaImageUrl(rawUrl) {
+  const httpsUrl = toHttpsUrl(rawUrl)
+  if (!httpsUrl) return ''
   try {
-    return await routeApi(request, env, url)
+    const u = new URL(httpsUrl)
+    if (u.protocol === 'https:' && SINA_IMG_HOST_OK(u.hostname)) {
+      return `/api/news/img?u=${encodeURIComponent(u.toString())}`
+    }
+  } catch { /* ignore */ }
+  return ''
+}
+
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n)
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : ''
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => {
+      const code = parseInt(h, 16)
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : ''
+    })
+}
+
+async function handleNewsList(request, env, url, ctx) {
+  const page = Math.max(1, Math.min(20, parseInt(url.searchParams.get('page') || '1', 10) || 1))
+  const limit = Math.max(5, Math.min(30, parseInt(url.searchParams.get('limit') || '20', 10) || 20))
+  const cache = caches?.default || null
+  const cacheKey = new Request(url.toString(), { method: 'GET' })
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey)
+      if (hit) return hit
+    } catch { /* ignore */ }
+  }
+
+  const kvKey = `news:sina:p${page}:l${limit}`
+  try {
+    const upstreamUrl = `${SINA_NEWS_API}?pageid=13&lid=2504&k=&num=${limit}&page=${page}`
+    const data = await fetchJsonWithTimeout(upstreamUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Referer: 'https://sports.sina.com.cn/',
+      },
+    }, 8000)
+
+    const rawList = Array.isArray(data?.result?.data) ? data.result.data : []
+    const seen = new Set()
+    const items = []
+    for (const it of rawList) {
+      const title = String(it?.title || '').trim()
+      const articleUrl = toHttpsUrl(it?.url || it?.wapurl || '')
+      if (!title || !articleUrl) continue
+      const id = String(it?.docid || articleUrl)
+      if (seen.has(id)) continue
+      seen.add(id)
+      const imgRaw = it?.img?.u || it?.images?.[0]?.u || ''
+      const ctime = Number(it?.ctime || 0)
+      items.push({
+        id,
+        title,
+        intro: String(it?.intro || '').replace(/\s+/g, ' ').trim(),
+        source: '新浪体育',
+        media: String(it?.media_name || '新浪体育').trim(),
+        keywords: String(it?.keywords || '').trim(),
+        ctime,
+        publishedAt: ctime > 0 ? new Date(ctime * 1000).toISOString() : '',
+        image: proxySinaImageUrl(imgRaw),
+        url: articleUrl,
+      })
+    }
+
+    const payload = {
+      ok: true,
+      source: '新浪体育',
+      page,
+      limit,
+      hasMore: items.length >= Math.min(limit, 10) && page < 20,
+      items,
+      fetchedAt: new Date().toISOString(),
+    }
+
+    if (env.USERS_KV && items.length) {
+      const kvWrite = env.USERS_KV.put(kvKey, JSON.stringify(payload), { expirationTtl: 900 }).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(kvWrite)
+    }
+
+    const res = json(payload, 200, { 'Cache-Control': 'public, max-age=300' })
+    if (cache && items.length) {
+      const putTask = cache.put(cacheKey, res.clone()).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(putTask)
+    }
+    return res
+  } catch (err) {
+    console.error('[news] upstream failed:', err?.message)
+    if (env.USERS_KV) {
+      try {
+        const fallback = await env.USERS_KV.get(kvKey, 'json')
+        if (fallback?.items?.length) {
+          return json({ ...fallback, stale: true }, 200, { 'Cache-Control': 'public, max-age=60' })
+        }
+      } catch { /* ignore */ }
+    }
+    return json({ ok: false, error: '资讯源暂时不可用，请稍后重试', items: [] }, 502)
+  }
+}
+
+async function handleNewsImage(request, url, ctx) {
+  const raw = url.searchParams.get('u') || ''
+  let target
+  try {
+    target = new URL(raw)
+  } catch {
+    return new Response('Invalid URL', { status: 400 })
+  }
+  if (target.protocol !== 'https:' || !SINA_IMG_HOST_OK(target.hostname)) {
+    return new Response('Forbidden host', { status: 403 })
+  }
+
+  const cache = caches?.default || null
+  const cacheKey = new Request(url.toString(), { method: 'GET' })
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey)
+      if (hit) return hit
+    } catch { /* ignore */ }
+  }
+
+  try {
+    const upstream = await fetch(target.toString(), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Referer: 'https://sports.sina.com.cn/',
+      },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!upstream.ok) return new Response('Upstream error', { status: 502 })
+    const ct = upstream.headers.get('content-type') || ''
+    if (!ct.toLowerCase().startsWith('image/')) {
+      upstream.body?.cancel?.().catch(() => {})
+      return new Response('Not an image', { status: 502 })
+    }
+    const res = new Response(upstream.body, {
+      status: 200,
+      headers: {
+        'Content-Type': ct,
+        'Cache-Control': 'public, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+    if (cache) {
+      const putTask = cache.put(cacheKey, res.clone()).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(putTask)
+    }
+    return res
+  } catch (err) {
+    console.error('[news] image proxy failed:', err?.message)
+    return new Response('Image fetch failed', { status: 502 })
+  }
+}
+
+async function handleNewsArticle(request, url, ctx) {
+  const raw = url.searchParams.get('u') || ''
+  let target
+  try {
+    target = new URL(raw)
+  } catch {
+    return json({ ok: false, error: '无效的文章链接' }, 400)
+  }
+  if (target.protocol !== 'https:' || !SINA_ARTICLE_HOSTS.has(target.hostname)) {
+    return json({ ok: false, error: '不支持的文章域名' }, 403)
+  }
+
+  const cache = caches?.default || null
+  const cacheKey = new Request(url.toString(), { method: 'GET' })
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey)
+      if (hit) return hit
+    } catch { /* ignore */ }
+  }
+
+  try {
+    const upstream = await fetch(target.toString(), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Referer: 'https://sports.sina.com.cn/',
+      },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!upstream.ok) return json({ ok: false, error: `原文获取失败（${upstream.status}）` }, 502)
+    const html = await upstream.text()
+
+    let title = ''
+    const h1m = html.match(/<h1[^>]*class=["'][^"']*main-title[^"']*["'][^>]*>([\s\S]*?)<\/h1>/i)
+      || html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)
+    if (h1m) {
+      title = decodeHtmlEntities(h1m[1].replace(/<[^>]+>/g, '')).replace(/_新浪.*$/, '').trim()
+    }
+
+    let start = html.indexOf('id="artibody"')
+    if (start < 0) start = html.indexOf("id='artibody'")
+    if (start < 0) start = html.search(/class=["'][^"']*\barticle\b[^"']*["']/i)
+    const blocks = []
+    if (start >= 0) {
+      let body = html.slice(start, start + 60000)
+      const cutMarkers = ['publish_helper_end', 'article-bottom', 'appendQr_wrap', 'class="article-notice"', 'class="show_author"']
+      let cutAt = body.length
+      for (const mk of cutMarkers) {
+        const idx = body.indexOf(mk)
+        if (idx > 0 && idx < cutAt) cutAt = idx
+      }
+      body = body.slice(0, cutAt)
+      // 去除 script/style 标签避免脏文本
+      body = body.replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, '')
+
+      const tokenRe = /<p\b[^>]*>([\s\S]*?)<\/p>|<img\b[^>]*?(?:data-src|src)=["']([^"']+)["'][^>]*>/gi
+      let m
+      while ((m = tokenRe.exec(body)) && blocks.length < 80) {
+        if (m[1] != null) {
+          const text = decodeHtmlEntities(m[1].replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim()
+          if (text && !/^(原标题|责任编辑|海量资讯|新浪声明|点击进入专题|声明：)/.test(text)) {
+            blocks.push({ type: 'text', text })
+          }
+          // 提取段内配图
+          const innerImg = m[1].match(/<img\b[^>]*?(?:data-src|src)=["']([^"']+)["'][^>]*>/i)
+          if (innerImg && innerImg[1]) {
+            const rawImg = innerImg[1]
+            if (!/(qr|icon|logo|avatar|emoji|1x1|spacer|blank)/i.test(rawImg)) {
+              const proxied = proxySinaImageUrl(rawImg)
+              if (proxied) blocks.push({ type: 'img', src: proxied })
+            }
+          }
+        } else if (m[2]) {
+          const rawImg = m[2]
+          if (!/(qr|icon|logo|avatar|emoji|1x1|spacer|blank)/i.test(rawImg)) {
+            const proxied = proxySinaImageUrl(rawImg)
+            if (proxied) blocks.push({ type: 'img', src: proxied })
+          }
+        }
+      }
+    }
+
+    const res = json({ ok: true, title, url: target.toString(), blocks }, 200, { 'Cache-Control': 'public, max-age=1800' })
+    if (cache && blocks.length) {
+      const putTask = cache.put(cacheKey, res.clone()).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(putTask)
+    }
+    return res
+  } catch (err) {
+    console.error('[news] article extract failed:', err?.message)
+    return json({ ok: false, error: '正文解析失败，请点击查看原文' }, 502)
+  }
+}
+
+async function handleApi(request, env, url, ctx) {
+  try {
+    return await routeApi(request, env, url, ctx)
   } catch (err) {
     // 兜底：任何未捕获异常都返回结构化 JSON，避免把原始 500 暴露给前端
     console.error('[api] unhandled error on', url.pathname, err?.stack || err)
@@ -1161,7 +1436,7 @@ async function handleApi(request, env, url) {
   }
 }
 
-async function routeApi(request, env, url) {
+async function routeApi(request, env, url, ctx) {
   const method = request.method.toUpperCase()
   const isHttps = url.protocol === 'https:'
 
@@ -1189,6 +1464,15 @@ async function routeApi(request, env, url) {
   }
   if (url.pathname === '/api/sources/status' && method === 'GET') {
     return handleSourcesStatus(env)
+  }
+  if (url.pathname === '/api/news' && method === 'GET') {
+    return handleNewsList(request, env, url, ctx)
+  }
+  if (url.pathname === '/api/news/img' && method === 'GET') {
+    return handleNewsImage(request, url, ctx)
+  }
+  if (url.pathname === '/api/news/article' && method === 'GET') {
+    return handleNewsArticle(request, url, ctx)
   }
 
   if (url.pathname === '/api/me' && method === 'GET') {
@@ -3559,7 +3843,7 @@ export default {
     const url = new URL(request.url)
     try {
       if (url.pathname.startsWith('/api/')) {
-        return await handleApi(request, env, url)
+        return await handleApi(request, env, url, ctx)
       }
       if (request.method === 'GET') {
         if (R2_DATA_PATHS[url.pathname]) {

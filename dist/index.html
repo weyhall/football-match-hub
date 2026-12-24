@@ -22,7 +22,7 @@
       }catch(e){ d.dataset.theme = 'light'; }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=ebb9da53">
+  <link rel="stylesheet" href="css/style.css?v=90286edb">
 </head>
 <body>
   <header class="topbar">
@@ -42,10 +42,11 @@
 
       <nav class="top-channels" id="topChannels" aria-label="频道快速跳转">
         <button type="button" class="top-chn active" data-jump="fixtures"><span class="chn-idx">01</span><span class="chn-lbl">赛程</span></button>
-        <button type="button" class="top-chn" data-jump="standings"><span class="chn-idx">02</span><span class="chn-lbl">积分</span></button>
-        <button type="button" class="top-chn" data-jump="watch"><span class="chn-idx">03</span><span class="chn-lbl">直播</span></button>
-        <button type="button" class="top-chn" data-jump="teams"><span class="chn-idx">04</span><span class="chn-lbl">球队</span></button>
-        <button type="button" class="top-chn" data-jump="fav"><span class="chn-idx">05</span><span class="chn-lbl">关注</span></button>
+        <button type="button" class="top-chn" data-jump="news"><span class="chn-idx">02</span><span class="chn-lbl">资讯</span></button>
+        <button type="button" class="top-chn" data-jump="standings"><span class="chn-idx">03</span><span class="chn-lbl">积分</span></button>
+        <button type="button" class="top-chn" data-jump="watch"><span class="chn-idx">04</span><span class="chn-lbl">直播</span></button>
+        <button type="button" class="top-chn" data-jump="teams"><span class="chn-idx">05</span><span class="chn-lbl">球队</span></button>
+        <button type="button" class="top-chn" data-jump="fav"><span class="chn-idx">06</span><span class="chn-lbl">关注</span></button>
       </nav>
 
       <div class="topbar-tick" aria-hidden="true"></div>
@@ -298,6 +299,20 @@
         </div>
       </div>
 
+      <div class="panel side-news-panel" id="sideNewsPanel">
+        <div class="panel-head">
+          <div class="head-left">
+            <h2>足球要闻</h2>
+          </div>
+          <button type="button" class="side-more-btn" id="sideNewsMore">更多 ›</button>
+        </div>
+        <div id="sideNewsList" class="side-news-list">
+          <div class="news-skel-mini"></div>
+          <div class="news-skel-mini"></div>
+          <div class="news-skel-mini"></div>
+        </div>
+      </div>
+
       <div class="panel watch-panel" id="watchPanel">
         <div class="panel-head">
           <div class="head-left">
@@ -332,6 +347,63 @@
       </div>
     </aside>
   </main>
+
+  <!-- 资讯频道视图（独立板块，参考 看台 THE STAND /news） -->
+  <section class="news-view" id="newsView" aria-label="足球资讯频道" hidden>
+    <div class="panel news-head-card">
+      <div class="news-head-top">
+        <h1>新闻资讯</h1>
+        <div class="news-filters" id="newsFilters" role="group" aria-label="资讯联赛筛选">
+          <button type="button" class="filter-pill active" data-news-filter="ALL">全部</button>
+          <button type="button" class="filter-pill" data-news-filter="eng.1">英超</button>
+          <button type="button" class="filter-pill" data-news-filter="esp.1">西甲</button>
+          <button type="button" class="filter-pill" data-news-filter="ita.1">意甲</button>
+          <button type="button" class="filter-pill" data-news-filter="ger.1">德甲</button>
+          <button type="button" class="filter-pill" data-news-filter="fra.1">法甲</button>
+          <button type="button" class="filter-pill" data-news-filter="uefa">欧冠/欧联</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="news-grid">
+      <div class="panel news-main-panel">
+        <div class="news-card-head">
+          <h2>新浪体育</h2>
+          <span class="news-more-tag" id="newsCountMeta">可续载</span>
+        </div>
+        <div id="newsFeed" class="news-feed">
+          <div class="news-skel-hero"></div>
+          <div class="news-skel-row"></div>
+          <div class="news-skel-row"></div>
+          <div class="news-skel-row"></div>
+        </div>
+        <div class="news-load-more-wrap" id="newsLoadMoreWrap">
+          <button type="button" class="news-load-more" id="newsLoadMore">展开更多</button>
+        </div>
+      </div>
+
+      <aside class="news-rail">
+        <div class="panel news-source-panel">
+          <div class="news-card-head">
+            <h2>新闻来源</h2>
+          </div>
+          <div class="news-source-body">
+            <div class="news-source-row">
+              <span class="news-source-name">新浪体育</span>
+              <span class="news-source-badge">中文源</span>
+            </div>
+            <button type="button" class="news-refresh-btn" id="newsRefreshBtn">刷新资讯</button>
+            <div class="news-quick-links">
+              <button type="button" class="news-quick-link" data-news-nav="fixtures"><span>今日赛程</span><span aria-hidden="true">→</span></button>
+              <button type="button" class="news-quick-link" data-news-nav="standings"><span>联赛积分榜</span><span aria-hidden="true">→</span></button>
+              <button type="button" class="news-quick-link" data-news-nav="watch"><span>直播指南</span><span aria-hidden="true">→</span></button>
+              <button type="button" class="news-quick-link" data-news-nav="fav"><span>我的关注</span><span aria-hidden="true">→</span></button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
 
   <!-- 球队详情抽屉 -->
   <div class="drawer-overlay" id="drawerOverlay" hidden></div>
@@ -471,6 +543,25 @@
     </div>
   </section>
 
+  <!-- 站内新闻阅读器弹窗 -->
+  <div class="modal-overlay" id="newsOverlay" hidden></div>
+  <section class="modal news-modal" id="newsModal" hidden role="dialog" aria-modal="true" aria-labelledby="newsModalTitle">
+    <div class="modal-head news-modal-head">
+      <div class="news-modal-meta">
+        <span class="news-source-badge" id="newsModalSource">新浪体育</span>
+        <span class="news-modal-date" id="newsModalDate"></span>
+      </div>
+      <div class="news-modal-actions">
+        <a class="news-origin-link" id="newsModalOrigin" href="#" target="_blank" rel="noopener noreferrer">查看原文 ↗</a>
+        <button type="button" class="modal-close" id="newsModalClose" title="关闭" aria-label="关闭阅读器">×</button>
+      </div>
+    </div>
+    <div class="modal-body news-modal-body">
+      <h2 class="news-modal-title" id="newsModalTitle"></h2>
+      <div id="newsModalBody" class="news-article-content"></div>
+    </div>
+  </section>
+
   <!-- 移动端底部毛玻璃滑动 Dock 栏 -->
   <nav class="mobile-dock" id="mobileDock" aria-label="底部快捷导航">
     <div class="dock-track" id="dockTrack" role="tablist" aria-label="页面板块切换">
@@ -484,8 +575,16 @@
         </svg>
         <span class="dock-label">赛程</span>
       </button>
-      <button type="button" class="dock-item" data-dock="standings" role="tab" aria-selected="false">
+      <button type="button" class="dock-item" data-dock="news" role="tab" aria-selected="false">
         <span class="dock-num">02</span>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/>
+          <path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/>
+        </svg>
+        <span class="dock-label">资讯</span>
+      </button>
+      <button type="button" class="dock-item" data-dock="standings" role="tab" aria-selected="false">
+        <span class="dock-num">03</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="18" y1="20" x2="18" y2="10"/>
           <line x1="12" y1="20" x2="12" y2="4"/>
@@ -494,7 +593,7 @@
         <span class="dock-label">积分</span>
       </button>
       <button type="button" class="dock-item" data-dock="watch" role="tab" aria-selected="false">
-        <span class="dock-num">03</span>
+        <span class="dock-num">04</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="2" y="7" width="20" height="14" rx="2"/>
           <polyline points="17 2 12 7 7 2"/>
@@ -502,7 +601,7 @@
         <span class="dock-label">直播</span>
       </button>
       <button type="button" class="dock-item" data-dock="teams" role="tab" aria-selected="false">
-        <span class="dock-num">04</span>
+        <span class="dock-num">05</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
         </svg>
@@ -510,7 +609,7 @@
       </button>
       <button type="button" class="dock-item" data-dock="fav" role="tab" aria-selected="false">
         <span class="dock-badge" id="dockFavDot" hidden>0</span>
-        <span class="dock-num">05</span>
+        <span class="dock-num">06</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
         </svg>
@@ -528,6 +627,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="js/tma.js?v=efecf059"></script>
-  <script src="js/app.js?v=b4eef652"></script>
+  <script src="js/app.js?v=5a5aa5db"></script>
 </body>
 </html>

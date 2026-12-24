@@ -328,8 +328,18 @@
     liveDegraded: false,
     sourcesStatus: null,
     sourcesStatusLoading: false,
-    mobileTab: 'fixtures', // 'fixtures' | 'standings' | 'watch' | 'teams' | 'fav'
+    page: 'home', // 'home' | 'news'
+    mobileTab: 'fixtures', // 'fixtures' | 'news' | 'standings' | 'watch' | 'teams' | 'fav'
     watchRegion: 'cn', // 'cn' | 'tw' | 'euus'
+    news: {
+      items: [],
+      page: 0,
+      loading: false,
+      hasMore: true,
+      error: null,
+      filter: 'ALL',
+      loadedOnce: false,
+    },
     expandedMatches: new Set(),
     silentRender: false, // 轮询/后台刷新时为 true：不播入场动画、不打断用户视觉焦点
     pendingMatchId: null, // 深链 /?m=<id> 待定位的比赛
@@ -473,6 +483,23 @@
     tgLink: $('tgLink'),
     tgGenLink: $('tgGenLink'),
     tgUnbindBtn: $('tgUnbindBtn'),
+    newsView: $('newsView'),
+    newsFilters: $('newsFilters'),
+    newsFeed: $('newsFeed'),
+    newsCountMeta: $('newsCountMeta'),
+    newsLoadMore: $('newsLoadMore'),
+    newsLoadMoreWrap: $('newsLoadMoreWrap'),
+    newsRefreshBtn: $('newsRefreshBtn'),
+    sideNewsList: $('sideNewsList'),
+    sideNewsMore: $('sideNewsMore'),
+    newsOverlay: $('newsOverlay'),
+    newsModal: $('newsModal'),
+    newsModalClose: $('newsModalClose'),
+    newsModalSource: $('newsModalSource'),
+    newsModalDate: $('newsModalDate'),
+    newsModalOrigin: $('newsModalOrigin'),
+    newsModalTitle: $('newsModalTitle'),
+    newsModalBody: $('newsModalBody'),
     mobileDock: $('mobileDock'),
     dockTrack: $('dockTrack'),
     dockPill: $('dockPill'),
@@ -1275,6 +1302,7 @@
     state.date = todayInTz(state.tz)
 
     const p = new URLSearchParams(location.search)
+    if (p.get('tab') === 'news') state.page = 'news'
     const lc = p.get('league')
     if (lc && (lc === 'all' || lc === 'fav' || LEAGUE_CODES.includes(lc))) state.league = lc
     const dt = p.get('date')
@@ -1326,10 +1354,14 @@
 
   function syncUrl() {
     const p = new URLSearchParams()
-    if (state.league !== 'all') p.set('league', state.league)
-    if (state.view === 'day') {
-      p.set('view', 'day')
-      p.set('date', state.date)
+    if (state.page === 'news') {
+      p.set('tab', 'news')
+    } else {
+      if (state.league !== 'all') p.set('league', state.league)
+      if (state.view === 'day') {
+        p.set('view', 'day')
+        p.set('date', state.date)
+      }
     }
     const qs = p.toString()
     const target = qs ? `${location.pathname}?${qs}` : location.pathname
@@ -3686,7 +3718,263 @@
   }
 
   /* ---------- 移动端底部毛玻璃滑动 Dock ---------- */
-  const DOCK_TABS = ['fixtures', 'standings', 'watch', 'teams', 'fav']
+  /* ---------- 资讯频道（新浪体育国际足球） ---------- */
+  const NEWS_FILTER_RE = {
+    'eng.1': /英超|阿森纳|曼城|曼联|利物浦|切尔西|热刺|纽卡|维拉|布莱顿|富勒姆|埃弗顿|水晶宫|伯恩茅斯|诺丁汉|西汉姆|狼队|桑德兰|利兹|伊镇|伊普斯维奇/,
+    'esp.1': /西甲|皇马|皇家马德里|巴萨|巴塞罗那|马竞|马德里竞技|塞维利亚|毕尔巴鄂|皇家社会|贝蒂斯|黄潜|比利亚雷亚尔/,
+    'ita.1': /意甲|国米|国际米兰|米兰|AC米兰|尤文|那不勒斯|罗马|拉齐奥|亚特兰大|佛罗伦萨|博洛尼亚|意超杯/,
+    'ger.1': /德甲|拜仁|多特|勒沃库森|莱比锡|法兰克福|斯图加特|弗赖堡/,
+    'fra.1': /法甲|巴黎|大巴黎|马赛|摩纳哥|里昂|里尔/,
+    uefa: /欧冠|欧联|欧协|欧战/,
+  }
+
+  function formatNewsDate(item, relative = false) {
+    const ms = item?.ctime ? item.ctime * 1000 : (item?.publishedAt ? new Date(item.publishedAt).getTime() : 0)
+    if (!ms || !Number.isFinite(ms)) return ''
+    if (relative) {
+      const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000))
+      if (diffSec < 3600) return `${Math.max(1, Math.floor(diffSec / 60))} 分钟前`
+      if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`
+      const days = Math.floor(diffSec / 86400)
+      if (days <= 7) return `${days} 天前`
+    }
+    const d = new Date(ms)
+    return `${d.getMonth() + 1}月${d.getDate()}日`
+  }
+
+  function getFilteredNews() {
+    if (state.news.filter === 'ALL') return state.news.items
+    const re = NEWS_FILTER_RE[state.news.filter]
+    if (!re) return state.news.items
+    return state.news.items.filter((it) => re.test(`${it.title} ${it.keywords || ''} ${it.intro || ''}`))
+  }
+
+  function setActivePage(page, { scrollTop = true } = {}) {
+    const safePage = page === 'news' ? 'news' : 'home'
+    state.page = safePage
+    document.body.dataset.page = safePage
+    if (els.newsView) els.newsView.hidden = (safePage !== 'news')
+    if (els.topChannels) {
+      els.topChannels.querySelectorAll('.top-chn').forEach((b) => {
+        if (safePage === 'news') b.classList.toggle('active', b.dataset.jump === 'news')
+        else if (state.league === 'fav') b.classList.toggle('active', b.dataset.jump === 'fav')
+        else b.classList.toggle('active', b.dataset.jump === 'fixtures')
+      })
+    }
+    syncUrl()
+    if (safePage === 'news') {
+      syncDockUI('news')
+      if (!state.news.loadedOnce) loadNews(1)
+      else renderNewsChannel()
+    }
+    if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  async function loadNews(page = 1, { reset = false } = {}) {
+    if (state.news.loading) return
+    state.news.loading = true
+    state.news.error = null
+    if (reset) {
+      state.news.items = []
+      state.news.page = 0
+      state.news.hasMore = true
+    }
+    if (els.newsLoadMore) {
+      els.newsLoadMore.disabled = true
+      els.newsLoadMore.textContent = '加载中…'
+    }
+    if (state.page === 'news' && !state.news.items.length && els.newsFeed) {
+      els.newsFeed.innerHTML = '<div class="news-skel-hero"></div><div class="news-skel-row"></div><div class="news-skel-row"></div><div class="news-skel-row"></div>'
+    }
+    try {
+      const { signal, cleanup } = createFetchSignal(new AbortController().signal, 10000)
+      let res
+      try {
+        res = await fetch(`/api/news?page=${page}&limit=20`, { signal })
+      } finally {
+        cleanup()
+      }
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+      const incoming = Array.isArray(data.items) ? data.items : []
+      const seen = new Set(state.news.items.map((x) => x.id))
+      for (const it of incoming) {
+        if (!seen.has(it.id)) {
+          seen.add(it.id)
+          state.news.items.push(it)
+        }
+      }
+      state.news.page = page
+      state.news.hasMore = Boolean(data.hasMore)
+      state.news.loadedOnce = true
+    } catch (err) {
+      state.news.error = err?.message || '资讯加载失败'
+    } finally {
+      state.news.loading = false
+      renderNewsChannel()
+      renderSideNews()
+    }
+  }
+
+  function renderNewsChannel() {
+    if (!els.newsFeed) return
+    if (els.newsFilters) {
+      els.newsFilters.querySelectorAll('[data-news-filter]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.newsFilter === state.news.filter)
+      })
+    }
+    const list = getFilteredNews()
+    if (els.newsCountMeta) {
+      if (state.news.items.length) {
+        els.newsCountMeta.textContent = state.news.filter === 'ALL'
+          ? `共 ${state.news.items.length} 条 · 可续载`
+          : `筛选 ${list.length} / ${state.news.items.length} 条`
+      } else {
+        els.newsCountMeta.textContent = '可续载'
+      }
+    }
+
+    if (!list.length) {
+      if (state.news.loading) {
+        els.newsFeed.innerHTML = '<div class="news-skel-hero"></div><div class="news-skel-row"></div><div class="news-skel-row"></div><div class="news-skel-row"></div>'
+      } else if (state.news.error) {
+        els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">📰</div><div class="empty-text">${esc(state.news.error)}</div><div class="empty-actions"><button type="button" class="empty-cta" id="newsRetryBtn">重试加载</button></div></div>`
+        $('newsRetryBtn')?.addEventListener('click', () => loadNews(1, { reset: true }))
+      } else {
+        els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">当前已加载的资讯中暂无该联赛条目，可点击下方「展开更多」继续拉取。</div></div>`
+      }
+    } else {
+      const [lead, ...rest] = list
+      const leadDate = formatNewsDate(lead, false)
+      const leadImg = lead.image
+        ? `<div class="news-hero-thumb"><img src="${esc(lead.image)}" alt="" loading="lazy" data-news-img="1"></div>`
+        : ''
+      const heroHtml = `<button type="button" class="news-hero-card" data-news-id="${esc(lead.id)}">
+        ${leadImg}
+        <div class="news-hero-meta-row">
+          <div class="news-hero-text">
+            <h3 class="news-hero-title">${esc(lead.title)}</h3>
+            ${lead.intro ? `<p class="news-hero-intro">${esc(lead.intro)}</p>` : ''}
+            <div class="news-item-meta">${esc(lead.source || '新浪体育')}${leadDate ? ` · ${esc(leadDate)}` : ''}</div>
+          </div>
+          <span class="news-arrow" aria-hidden="true">→</span>
+        </div>
+      </button>`
+
+      const rowsHtml = rest.map((it) => {
+        const dt = formatNewsDate(it, false)
+        const thumb = it.image
+          ? `<img class="news-row-thumb" src="${esc(it.image)}" alt="" loading="lazy" data-news-img="1">`
+          : `<span class="news-row-thumb news-row-thumb--empty" aria-hidden="true">📰</span>`
+        return `<button type="button" class="news-row" data-news-id="${esc(it.id)}">
+          <div class="news-row-thumb-wrap">${thumb}</div>
+          <div class="news-row-body">
+            <div class="news-row-title">${esc(it.title)}</div>
+            <div class="news-item-meta">${esc(it.source || '新浪体育')}${dt ? ` · ${esc(dt)}` : ''}</div>
+          </div>
+          <span class="news-arrow" aria-hidden="true">→</span>
+        </button>`
+      }).join('')
+
+      els.newsFeed.innerHTML = heroHtml + `<div class="news-list">${rowsHtml}</div>`
+    }
+
+    if (els.newsLoadMore && els.newsLoadMoreWrap) {
+      els.newsLoadMoreWrap.hidden = !state.news.loadedOnce && !state.news.loading
+      els.newsLoadMore.disabled = state.news.loading || !state.news.hasMore
+      els.newsLoadMore.textContent = state.news.loading
+        ? '加载中…'
+        : (state.news.hasMore ? '展开更多' : '已加载全部')
+    }
+  }
+
+  function renderSideNews() {
+    if (!els.sideNewsList) return
+    const list = state.news.items.slice(0, 4)
+    if (!list.length) {
+      if (state.news.loading) {
+        els.sideNewsList.innerHTML = '<div class="news-skel-mini"></div><div class="news-skel-mini"></div><div class="news-skel-mini"></div>'
+      } else {
+        els.sideNewsList.innerHTML = '<div class="side-news-empty">暂无资讯，点击右上角进入频道重试</div>'
+      }
+      return
+    }
+    const [lead, ...rest] = list
+    const leadDate = formatNewsDate(lead, true)
+    const leadHtml = lead.image
+      ? `<button type="button" class="side-news-lead" data-news-id="${esc(lead.id)}">
+          <img src="${esc(lead.image)}" alt="" loading="lazy" data-news-img="1">
+          <div class="side-news-scrim">
+            <div class="side-news-lead-title">${esc(lead.title)}</div>
+            <div class="side-news-lead-meta">${esc(lead.source || '新浪体育')}${leadDate ? ` · ${esc(leadDate)}` : ''}</div>
+          </div>
+        </button>`
+      : `<button type="button" class="side-news-row" data-news-id="${esc(lead.id)}">
+          <div class="side-news-row-body">
+            <div class="side-news-row-title">${esc(lead.title)}</div>
+            <div class="side-news-row-meta">${esc(lead.source || '新浪体育')}${leadDate ? ` · ${esc(leadDate)}` : ''}</div>
+          </div>
+        </button>`
+
+    const restHtml = rest.map((it) => {
+      const dt = formatNewsDate(it, true)
+      return `<button type="button" class="side-news-row" data-news-id="${esc(it.id)}">
+        <div class="side-news-row-body">
+          <div class="side-news-row-title">${esc(it.title)}</div>
+          <div class="side-news-row-meta">${esc(it.source || '新浪体育')}${dt ? ` · ${esc(dt)}` : ''}</div>
+        </div>
+        ${it.image ? `<img class="side-news-row-thumb" src="${esc(it.image)}" alt="" loading="lazy" data-news-img="1">` : ''}
+      </button>`
+    }).join('')
+
+    els.sideNewsList.innerHTML = leadHtml + restHtml
+  }
+
+  function closeNewsModal() {
+    if (!els.newsModal || !els.newsOverlay) return
+    els.newsOverlay.hidden = true
+    els.newsModal.hidden = true
+    popModal(els.newsModal)
+  }
+
+  async function openNewsArticleById(id) {
+    const item = state.news.items.find((x) => x.id === id)
+    if (!item || !els.newsModal || !els.newsOverlay) return
+    els.newsModalSource.textContent = item.source || '新浪体育'
+    els.newsModalDate.textContent = formatNewsDate(item, false)
+    els.newsModalTitle.textContent = item.title
+    els.newsModalOrigin.href = item.url || '#'
+    els.newsModalBody.innerHTML = '<p class="news-article-loading">正在加载新闻正文…</p>'
+    els.newsOverlay.hidden = false
+    els.newsModal.hidden = false
+    pushModal(els.newsModal, els.newsModalClose, closeNewsModal)
+
+    const fallbackHtml = (msg) => {
+      const intro = item.intro ? `<p>${esc(item.intro)}</p>` : ''
+      const note = msg ? `<p class="news-article-note">${esc(msg)}</p>` : ''
+      return `${intro}${note}<p><a class="news-fallback-btn" href="${esc(item.url || '#')}" target="_blank" rel="noopener noreferrer">前往${esc(item.source || '新浪体育')}查看完整原文 ↗</a></p>`
+    }
+
+    try {
+      const res = await fetch(`/api/news/article?u=${encodeURIComponent(item.url)}`)
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok || !Array.isArray(data.blocks) || !data.blocks.length) {
+        els.newsModalBody.innerHTML = fallbackHtml('未能自动提取完整正文，点击下方按钮阅读原文。')
+        return
+      }
+      const html = data.blocks.map((b) => {
+        if (b.type === 'img' && b.src) {
+          return `<figure class="news-article-fig"><img src="${esc(b.src)}" alt="" loading="lazy" data-news-img="1"></figure>`
+        }
+        return `<p>${esc(b.text)}</p>`
+      }).join('')
+      els.newsModalBody.innerHTML = html
+    } catch {
+      els.newsModalBody.innerHTML = fallbackHtml('网络请求超时，请点击下方按钮阅读原文。')
+    }
+  }
+
+  const DOCK_TABS = ['fixtures', 'news', 'standings', 'watch', 'teams', 'fav']
 
   function setDockPillByIndex(idx, instant = false) {
     if (!els.dockPill) return
@@ -3718,7 +4006,12 @@
 
   function activateMobileTab(tab, { scrollTop = true } = {}) {
     if (!DOCK_TABS.includes(tab)) return
-    const changed = state.mobileTab !== tab
+    if (tab === 'news') {
+      setActivePage('news', { scrollTop })
+      return
+    }
+    const changed = state.mobileTab !== tab || state.page !== 'home'
+    if (state.page !== 'home') setActivePage('home', { scrollTop: false })
     if (tab === 'fav') {
       if (state.league !== 'fav') selectLeague('fav')
       syncDockUI('fav')
@@ -3859,11 +4152,16 @@
       if (btn) selectLeague(btn.dataset.code)
     })
 
-    // 顶栏 01..05 频道快捷跳转
+    // 顶栏 01..06 频道快捷跳转
     els.topChannels?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-jump]')
       if (!btn) return
       const target = btn.dataset.jump
+      if (target === 'news') {
+        setActivePage('news')
+        return
+      }
+      if (state.page !== 'home') setActivePage('home', { scrollTop: false })
       els.topChannels.querySelectorAll('.top-chn').forEach((b) => b.classList.toggle('active', b === btn))
       if (target === 'fav') {
         selectLeague('fav')
@@ -3878,6 +4176,48 @@
       }
       panelMap[target]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
+
+    // 资讯频道 & 首页右侧要闻 & 阅读器弹窗交互
+    if (els.sideNewsMore) els.sideNewsMore.addEventListener('click', () => setActivePage('news'))
+    if (els.newsFilters) {
+      els.newsFilters.addEventListener('click', (e) => {
+        const pill = e.target.closest('[data-news-filter]')
+        if (!pill) return
+        state.news.filter = pill.dataset.newsFilter || 'ALL'
+        renderNewsChannel()
+      })
+    }
+    if (els.newsLoadMore) {
+      els.newsLoadMore.addEventListener('click', () => {
+        if (!state.news.loading && state.news.hasMore) loadNews(state.news.page + 1)
+      })
+    }
+    if (els.newsRefreshBtn) {
+      els.newsRefreshBtn.addEventListener('click', () => loadNews(1, { reset: true }))
+    }
+    els.newsView?.addEventListener('click', (e) => {
+      const navBtn = e.target.closest('[data-news-nav]')
+      if (navBtn) {
+        const target = navBtn.dataset.newsNav
+        setActivePage('home', { scrollTop: false })
+        if (target === 'fav') selectLeague('fav')
+        else {
+          if (state.league === 'fav') selectLeague('all')
+          syncDockUI(target)
+          const panelMap = { fixtures: $('fixturesPanel'), standings: $('standingsPanel'), watch: $('watchPanel') }
+          panelMap[target]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+        return
+      }
+      const card = e.target.closest('[data-news-id]')
+      if (card) openNewsArticleById(card.dataset.newsId)
+    })
+    els.sideNewsList?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-news-id]')
+      if (card) openNewsArticleById(card.dataset.newsId)
+    })
+    els.newsModalClose?.addEventListener('click', closeNewsModal)
+    els.newsOverlay?.addEventListener('click', closeNewsModal)
 
     // 视图切换 & 状态筛选
     els.viewMode.addEventListener('click', (e) => {
@@ -4382,6 +4722,8 @@
     document.addEventListener('error', (e) => {
       const el = e.target
       if (!(el instanceof HTMLImageElement) || el.dataset.logoFailed) return
+      // 新闻配图失败时直接隐藏避免显示字母圆牌
+      if (el.dataset.newsImg) { el.style.display = 'none'; el.dataset.logoFailed = '1'; return }
       // 带 id 的图（如抽屉队徽）是 JS 缓存引用，替换掉会断链，交给原逻辑隐藏
       if (el.id) { el.style.display = 'none'; el.dataset.logoFailed = '1'; return }
       el.dataset.logoFailed = '1'
@@ -4414,7 +4756,12 @@
     renderAuthUI()
     renderTabs()
     renderAll()
-    syncDockUI(state.league === 'fav' ? 'fav' : 'fixtures', true)
+    syncDockUI(state.page === 'news' ? 'news' : (state.league === 'fav' ? 'fav' : 'fixtures'), true)
+    if (state.page === 'news') {
+      setActivePage('news', { scrollTop: false })
+    } else {
+      document.body.dataset.page = 'home'
+    }
 
     // 深链：/?m=<id> 来自 Telegram 推送，定位到那场比赛并展开赛况
     if (state.pendingMatchId) {
@@ -4430,6 +4777,8 @@
     updateBadge()
     scheduleLivePoll()
     tryLiveRefresh(false)
+    // 后台预取第一页资讯，填满首页右侧「足球要闻」与资讯频道首屏
+    if (!state.news.loadedOnce && !state.news.loading) loadNews(1)
 
     // Telegram Mini App：initData 换会话后可能比 loadAuthSession 更晚完成，
     // 收到就重新拉一次登录态并刷新头像/关注，避免显示成未登录。
