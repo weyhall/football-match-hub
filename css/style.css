@@ -18,11 +18,11 @@
    1. 设计令牌
    ================================================================== */
 :root {
-  /* ---- 中性面：冷雾白页底 → 白卡 → 次级面 → 按下态 ---- */
-  --page: #f5f7fa;
+  /* ---- 中性面：浅冷灰画布 → 纯白大圆角卡片 → 次级面 → 按下态 ---- */
+  --page: #f4f6fa;
   --card: #ffffff;
-  --surface-2: #f3f5f9;
-  --surface-3: #eaeef5;
+  --surface-2: #f1f4f9;
+  --surface-3: #e6ebf3;
 
   /* ---- 文字四级（对白卡对比度 16.4 / 12.1 / 6.4 / 4.9） ---- */
   --ink: #1a1f2c;
@@ -32,21 +32,21 @@
 
   /* ---- 发丝线三级 ---- */
   --line: #e4e9f0;
-  --line-soft: #eef1f6;
+  --line-soft: #eef2f7;
   --line-strong: #c5cdd9;
 
   /* ---- 品牌蓝：选中态、激活态、链接、焦点环 ---- */
-  --brand: #3470d0;
-  --brand-text: #2f66c8;
-  --brand-soft: #eaf1fb;
-  --brand-line: #cfe0f7;
+  --brand: #2563eb;
+  --brand-text: #1d4ed8;
+  --brand-soft: #eff6ff;
+  --brand-line: #bfdbfe;
   --on-brand: #ffffff;
 
-  /* ---- 信号红（酒红）：直播 / 失球 / 危险 / 负 ---- */
-  --live: #c8365f;
-  --live-text: #b3294f;
-  --live-soft: rgba(200, 54, 95, 0.1);
-  --live-line: rgba(200, 54, 95, 0.26);
+  /* ---- 信号红：直播 / 失球 / 危险 / 负 ---- */
+  --live: #e11d48;
+  --live-text: #be123c;
+  --live-soft: rgba(225, 29, 72, 0.1);
+  --live-line: rgba(225, 29, 72, 0.25);
 
   /* ---- 赛果语义：绿=胜、灰=平、红=负（负与信号红同色相） ---- */
   --win: #0f7a52;
@@ -64,7 +64,7 @@
   --gold-ink: #866500;
 
   /* ---- kantai 演进：令牌补充（2026-12-10 同步线上版） ---- */
-  --brand-hover: #2f66c8;              /* 品牌蓝 hover 态 */
+  --brand-hover: #1d4ed8;              /* 品牌蓝 hover 态 */
   --garnet-hover: #b3294f;             /* 酒红 hover 态 */
   --garnet-bright: #ff6f8f;            /* 亮酒红：直播大数字 / 深色面强调 */
   --garnet-tint: #fbeaef;              /* 酒红浅底 */
@@ -180,25 +180,25 @@
    深色 — 不做反色，各语义色单独调亮度与饱和
    ================================================================== */
 html[data-theme="dark"] {
-  --page: #0f131a;
-  --card: #171d26;
-  --surface-2: #1b222d;
-  --surface-3: #202836;
+  --page: #0d111a;
+  --card: #151b26;
+  --surface-2: #1c2433;
+  --surface-3: #232d40;
 
   --ink: #f0f4f8;
   --ink-2: #d3dae5;
   --ink-3: #aab5c5;
   --ink-4: #93a1b5;
 
-  --line: #263040;
-  --line-soft: #202836;
+  --line: #253042;
+  --line-soft: #1e2736;
   --line-strong: #3a475c;
 
-  --brand: #5f92e8;
-  --brand-text: #8fb3f2;
-  --brand-soft: rgba(95, 146, 232, 0.16);
-  --brand-line: rgba(95, 146, 232, 0.36);
-  --on-brand: #0f1526;
+  --brand: #3b82f6;
+  --brand-text: #60a5fa;
+  --brand-soft: rgba(59, 130, 246, 0.16);
+  --brand-line: rgba(59, 130, 246, 0.36);
+  --on-brand: #ffffff;
 
   --live: #e0708f;
   --live-text: #ec8ba6;
@@ -219,7 +219,7 @@ html[data-theme="dark"] {
   --gold-ink: #f2c230;
 
   /* ---- kantai 演进：深色对应值 ---- */
-  --brand-hover: #8fb3f2;
+  --brand-hover: #60a5fa;
   --garnet-hover: #f0a0b6;
   --garnet-bright: #ff9db3;
   --garnet-tint: rgba(224, 112, 143, 0.16);
@@ -360,19 +360,20 @@ button { cursor: pointer; }
   position: sticky;
   top: 0;
   z-index: 40;
-  background: color-mix(in srgb, var(--page) 86%, transparent);
+  background: color-mix(in srgb, var(--card) 92%, transparent);
   backdrop-filter: saturate(180%) blur(16px);
   -webkit-backdrop-filter: saturate(180%) blur(16px);
   border-bottom: 1px solid var(--line);
 }
-/* kantai 标志：导航底缘蓝→酒红渐变发丝线 */
+/* 顶栏底缘细微高光（不再抢过导航蓝下划线） */
 .topbar::after {
   content: "";
   position: absolute;
   inset-inline: 0;
   bottom: -1px;
   height: 1px;
-  background: linear-gradient(90deg, var(--brand-soft), var(--live), transparent 85%);
+  background: linear-gradient(90deg, var(--brand-line), transparent 65%);
+  opacity: 0.45;
   pointer-events: none;
 }
 .topbar-inner {
@@ -452,7 +453,7 @@ button { cursor: pointer; }
   bottom: 0;
   height: 2px;
   border-radius: 2px 2px 0 0;
-  background: var(--brand-soft);
+  background: var(--brand);
   transform: scaleX(0);
   transform-origin: center;
   transition: transform var(--dur-3) var(--ease-out);
@@ -865,13 +866,15 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
   .layout { grid-template-columns: 1fr; }
 }
 
-/* 卡片：1px 描边 + 12px 圆角，无投影（kantai 分层原则） */
+/* 卡片：浅灰画布上的纯白 16px 大圆角卡片，1px 描边 + 极轻托影 */
 .panel {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: var(--r-3);
+  border-radius: var(--r-4);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }
+html[data-theme="dark"] .panel { box-shadow: none; }
 
 .panel-head {
   display: flex;
@@ -1419,6 +1422,9 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
 .team-name-btn::after { content: ""; position: absolute; inset: -7px 0; }
 
 .match-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 1px solid var(--line);
   background: var(--card);
   color: var(--ink-3);
@@ -1433,6 +1439,10 @@ html[data-theme="dark"] .theme-toggle .icon-sun { display: block; }
     border-color var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
 }
 .match-expand-btn:hover { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+.expand-chevron { transition: transform var(--dur-2) var(--ease-out); flex: none; }
+.match-expand-btn[aria-expanded="true"] .expand-chevron { transform: rotate(180deg); }
+/* 桌面端隐藏行内单队比分（使用中央 score-box），移动端切换为上下两行单队右侧比分 */
+.team-score { display: none; }
 
 .match-foot {
   margin-top: 7px;
@@ -2359,17 +2369,17 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 0 12px;
+  padding: 0 13px;
   border-radius: var(--r-full);
   font-size: var(--fs-12);
   font-weight: var(--fw-semibold);
-  border: 1px solid var(--inv);
-  background: var(--inv);
-  color: var(--inv-text);
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
   white-space: nowrap;
-  transition: opacity var(--dur-2) var(--ease-out);
+  transition: background var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
 }
-.login-btn:hover { opacity: 0.86; }
+.login-btn:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
 .user-menu-wrap { position: relative; }
 .user-pill {
   height: var(--control-h);
@@ -3116,17 +3126,20 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
   body[data-mobile-tab="fixtures"] .standings-panel,
   body[data-mobile-tab="fixtures"] .side-col { display: none; }
 
+  body[data-mobile-tab="standings"] .hero-wrap,
   body[data-mobile-tab="standings"] .sel-panel,
   body[data-mobile-tab="standings"] .fixtures-panel,
   body[data-mobile-tab="standings"] .side-col,
   body[data-mobile-tab="standings"] .src-filters { display: none; }
 
+  body[data-mobile-tab="watch"] .hero-wrap,
   body[data-mobile-tab="watch"] .left-col,
   body[data-mobile-tab="watch"] .main-col,
   body[data-mobile-tab="watch"] .kpi-panel,
   body[data-mobile-tab="watch"] .teams-panel,
   body[data-mobile-tab="watch"] .pst-panel { display: none; }
 
+  body[data-mobile-tab="teams"] .hero-wrap,
   body[data-mobile-tab="teams"] .left-col,
   body[data-mobile-tab="teams"] .main-col,
   body[data-mobile-tab="teams"] .kpi-panel,
@@ -3135,23 +3148,76 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
 
   body[data-mobile-tab="fav"] .side-col { display: none; }
 
-  /* 赛程行重排 */
-  .match { padding: 10px var(--card-pad-x); }
+  /* 赛程行重排：看台风格「左侧状态/时间 + 中间上下两行队名与右侧单队比分 + 右侧折叠箭头」 */
+  .match { padding: 11px var(--card-pad-x); }
   .match-main {
-    grid-template-columns: 46px minmax(0, 1fr) auto;
+    grid-template-columns: 50px minmax(0, 1fr) 28px;
+    grid-template-rows: auto auto;
     grid-template-areas:
-      "status home score"
+      "status home expand"
       "status away expand";
-    gap: 4px var(--sp-2);
+    gap: 6px 10px;
+    align-items: center;
   }
-  .match-status-col { grid-area: status; }
-  .team.home { grid-area: home; justify-content: flex-start; text-align: left; }
+  .match-status-col {
+    grid-area: status;
+    justify-content: center;
+    text-align: center;
+    align-self: stretch;
+    padding-right: 8px;
+    border-right: 1px solid var(--line-soft);
+  }
+  .match-main > .score-box { display: none; }
+  .team.home,
+  .team.away {
+    width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    gap: 8px;
+  }
+  .team.home { grid-area: home; }
+  .team.away { grid-area: away; }
   .team.home .team-logo { order: -1; }
-  .team.away { grid-area: away; justify-content: flex-start; text-align: left; }
-  .score-box { grid-area: score; min-width: 52px; height: 26px; font-size: var(--fs-14); justify-self: end; }
-  .match-expand-btn { grid-area: expand; justify-self: end; padding: 3px 7px; font-size: var(--fs-10); }
-  .team-name-btn { font-size: var(--fs-14); }
-  .match-foot { padding-left: 0; margin-top: 7px; }
+  .team-logo, .team-logo-fallback { width: 20px; height: 20px; }
+  .team-name-btn {
+    font-size: var(--fs-14);
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: left;
+  }
+  .team-fav-mark { order: 2; font-size: var(--fs-12); flex: none; }
+  .team-score {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    order: 3;
+    min-width: 22px;
+    margin-left: auto;
+    font-size: var(--fs-15);
+    font-weight: var(--fw-semibold);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-2);
+    line-height: 1.2;
+  }
+  .team-score:empty { display: none; }
+  .team-score.is-win { color: var(--ink); font-weight: var(--fw-bold); }
+  .team-score.is-live { color: var(--live-text); font-weight: var(--fw-bold); }
+  .match-expand-btn {
+    grid-area: expand;
+    position: relative;
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: var(--r-full);
+    justify-content: center;
+    border-color: var(--line-soft);
+    background: var(--surface-2);
+    color: var(--ink-3);
+  }
+  .match-expand-btn::after { content: ""; position: absolute; inset: -8px; }
+  .match-expand-btn .expand-text { display: none; }
+  .match-foot { padding-left: 0; margin-top: 8px; }
   .match-scorers { grid-template-columns: 1fr; gap: 3px; }
   .scorers-side.home, .scorers-side.away { grid-column: 1; justify-content: flex-start; text-align: left; }
   .scorers-mid { display: none; }
@@ -3353,122 +3419,301 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
    （同步自 kantai.bwin369.fun 线上版，2026-12-10）
    ================================================================== */
 
-/* ---- Hero 横幅：大图 + 双向压暗 + 玻璃数据胶囊 ---- */
+/* ---- Hero 焦点赛事轮播：球场氛围深蓝渐变 + 大队徽大比分 + 指示圆点 ---- */
 .hero-wrap {
   width: 100%;
-  margin-bottom: var(--section-gap, 12px);
+  margin-bottom: var(--section-gap, 4px);
 }
-.hero-card {
+.hero-card.hero-carousel {
   position: relative;
   isolation: isolate;
   border-radius: var(--r-4);
   overflow: hidden;
-  min-height: clamp(140px, 13.5vw, 210px);
-  border: 1px solid var(--line);
-  /* 无实拍图时的底图：深海军蓝双层渐变（kantai hero scrim 同色系） */
-  background:
-    radial-gradient(120% 140% at 85% 20%, rgba(147, 197, 253, 0.14), transparent 55%),
-    linear-gradient(120deg, #101a2e 0%, #15213a 45%, #1d2a44 100%);
-}
-html[data-theme="dark"] .hero-card { border-color: var(--hero-hairline); }
-.hero-inner {
-  position: relative;
-  z-index: 2;
-  height: 100%;
-  min-height: clamp(140px, 13.5vw, 210px);
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-4);
-}
-.hero-title {
-  color: var(--hero-ink);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-}
-.hero-title .hero-eyebrow {
-  display: block;
-  font-size: var(--fs-12);
-  font-weight: var(--fw-medium);
-  letter-spacing: 0.08em;
-  color: var(--hero-ink-3);
-  margin-bottom: var(--sp-1);
-}
-.hero-title h1 {
-  margin: 0;
-  font-size: var(--fs-h1, var(--fs-24));
-  font-weight: var(--fw-bold);
-  line-height: var(--lh-h1, 1.22);
-  letter-spacing: -0.01em;
-}
-/* 玻璃数据胶囊：LIVE 大数字用亮酒红 */
-.hero-stats {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--hero-hairline);
-  border-radius: var(--r-3);
-  background: var(--hero-glass);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  color: var(--hero-ink);
-  flex-shrink: 0;
-}
-.hero-stat {
+  min-height: 214px;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 18px 14px;
+  border: 1px solid rgba(147, 197, 253, 0.18);
+  background: linear-gradient(135deg, #0b1938 0%, #142a5c 48%, #0f2049 100%);
+  color: #ffffff;
+  box-shadow: 0 10px 28px -18px rgba(15, 23, 42, 0.65);
+}
+html[data-theme="dark"] .hero-card.hero-carousel {
+  border-color: var(--hero-hairline);
+  background: linear-gradient(135deg, #0a1428 0%, #11234a 52%, #0c1934 100%);
+}
+/* 球场泛光灯与中圈几何底纹（零外部图片依赖，首屏瞬开） */
+.hero-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 90% at 15% 0%, rgba(96, 165, 250, 0.28), transparent 62%),
+    radial-gradient(60% 90% at 85% 0%, rgba(56, 189, 248, 0.18), transparent 62%),
+    radial-gradient(40% 50% at 50% 100%, rgba(255, 255, 255, 0.08), transparent 70%);
+}
+.hero-bg::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transform: translate(-50%, -50%);
+}
+.hero-bg::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.07) 40%, rgba(255, 255, 255, 0.07) 60%, transparent);
+}
+.hero-topbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
   align-items: center;
-  gap: 2px;
-  min-width: 44px;
+  justify-content: space-between;
+  gap: var(--sp-2);
 }
-.hero-stat-label {
+.hero-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   font-size: var(--fs-12);
-  letter-spacing: 0.04em;
-  color: var(--hero-ink-3);
-  font-weight: var(--fw-medium);
+  font-weight: var(--fw-semibold);
+  color: #dbeafe;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
-.hero-stat-num {
-  font-size: var(--fs-20);
-  font-weight: var(--fw-bold);
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
+.hero-bolt { color: #fde047; font-size: var(--fs-12); line-height: 1; }
+.hero-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-/* 呼吸点是行内 span，不设 flex 会贴着基线错位；兼作小屏下的间距来源 */
-.hero-stat-num--live {
-  color: var(--garnet-bright);
-  font-size: var(--fs-24);
+.hero-mini-stats {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.hero-stat-num--idle { color: var(--hero-ink-3); }
-/* 无直播时整块（点 + 数字）一起降档，避免「灯还亮着但数字是 0」 */
-.hero-stat-num--live.hero-stat-num--idle { color: var(--hero-ink-3); }
-.hero-stat-unit {
+  padding: 3px 10px;
+  border-radius: var(--r-full);
+  background: rgba(9, 19, 42, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   font-size: var(--fs-12);
-  color: var(--hero-ink-3);
-  margin-left: 2px;
-  font-weight: var(--fw-medium);
+  color: rgba(255, 255, 255, 0.78);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.hero-stats-divider {
-  width: 1px;
-  height: 28px;
-  background: var(--hero-hairline);
-}
-/* LIVE 呼吸点 */
+.hero-mini-item { display: inline-flex; align-items: center; gap: 4px; }
+.hero-mini-item strong { color: #ffffff; font-weight: var(--fw-bold); }
+.hero-mini-sep { opacity: 0.4; }
+.hero-stat-num--live { color: #ffd1dc; }
+.hero-stat-num--live strong { color: #ff8fa7; }
+.hero-stat-num--live.hero-stat-num--idle { color: rgba(255, 255, 255, 0.65); }
+.hero-stat-num--live.hero-stat-num--idle strong { color: rgba(255, 255, 255, 0.85); }
 .hero-pulse-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
-  background: var(--garnet-bright);
+  background: #ff5c7c;
   flex-shrink: 0;
   animation: hero-breath 2s ease-out infinite;
 }
 @keyframes hero-breath {
-  0%   { box-shadow: 0 0 0 0 rgba(255, 111, 143, 0.55); }
-  70%  { box-shadow: 0 0 0 7px rgba(255, 111, 143, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(255, 111, 143, 0); }
+  0%   { box-shadow: 0 0 0 0 rgba(255, 92, 124, 0.6); }
+  70%  { box-shadow: 0 0 0 6px rgba(255, 92, 124, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 92, 124, 0); }
+}
+.hero-nav-btns { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.hero-arrow {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-full);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: var(--fs-16);
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
+}
+.hero-arrow:hover { background: rgba(255, 255, 255, 0.22); border-color: rgba(255, 255, 255, 0.38); }
+
+.hero-stage {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 0 8px;
+}
+.hero-fallback { text-align: center; }
+.hero-fallback h1 { margin: 0 0 4px; font-size: var(--fs-24); color: #ffffff; }
+.hero-fallback-sub { margin: 0; font-size: var(--fs-13); color: rgba(255, 255, 255, 0.78); }
+
+.hero-matchup {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.hero-matchup.is-fade { animation: hero-slide-in 0.28s var(--ease-out) both; }
+@keyframes hero-slide-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+.hero-league {
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.06em;
+  color: rgba(219, 234, 254, 0.85);
+}
+.hero-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+.hero-team {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hero-crest {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.38));
+}
+.hero-crest-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: var(--fs-20);
+  font-weight: var(--fw-bold);
+  color: #ffffff;
+}
+.hero-team-name {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #ffffff;
+  font-size: var(--fs-15);
+  font-weight: var(--fw-bold);
+  text-align: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.hero-team-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.hero-fav-star { color: #fde047; margin-right: 4px; font-size: var(--fs-13); }
+.hero-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 112px;
+}
+.hero-score {
+  font-size: 32px;
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+}
+.hero-score-dash { margin: 0 8px; opacity: 0.72; }
+.hero-score--time { font-size: 28px; letter-spacing: 0.02em; }
+.hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 11px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hero-pill.is-live { background: #e11d48; color: #ffffff; box-shadow: 0 2px 10px rgba(225, 29, 72, 0.45); }
+.hero-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  animation: fm-pulse 1.4s var(--ease-in-out) infinite;
+}
+.hero-pill.is-done,
+.hero-pill.is-pre {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.hero-dots {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+.hero-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: width var(--dur-2) var(--ease-out), background var(--dur-2) var(--ease-out);
+}
+.hero-dot:hover { background: rgba(255, 255, 255, 0.65); }
+.hero-dot.active { width: 22px; background: #ffffff; }
+
+@media (max-width: 760px) {
+  .hero-card.hero-carousel { min-height: 172px; padding: 12px 12px 11px; }
+  .hero-mini-stats { display: none; }
+  .hero-arrow { width: 26px; height: 26px; font-size: var(--fs-14); }
+  .hero-stage { padding: 8px 0 6px; }
+  .hero-grid { gap: 8px; }
+  .hero-crest { width: 42px; height: 42px; }
+  .hero-team-name { font-size: var(--fs-13); }
+  .hero-center { min-width: 82px; gap: 6px; }
+  .hero-score { font-size: 24px; }
+  .hero-score-dash { margin: 0 5px; }
+  .hero-score--time { font-size: 22px; }
+  .hero-pill { font-size: var(--fs-10); padding: 2px 8px; }
 }
 
 /* ---- 比分翻转：直播比分变化时 0.32s 翻牌 ---- */
@@ -3540,7 +3785,7 @@ html[data-theme="dark"] .hero-card { border-color: var(--hero-hairline); }
     scroll-behavior: auto !important;
   }
   .skeleton-card { animation: none; background: var(--surface-2); }
-  .status-dot, .badge.live::before { animation: none; }
+  .status-dot, .badge.live::before, .hero-pill-dot, .hero-pulse-dot { animation: none; }
 }
 
 [hidden] { display: none !important; }

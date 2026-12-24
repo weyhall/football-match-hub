@@ -333,6 +333,12 @@
     expandedMatches: new Set(),
     silentRender: false, // 轮询/后台刷新时为 true：不播入场动画、不打断用户视觉焦点
     pendingMatchId: null, // 深链 /?m=<id> 待定位的比赛
+    hero: {
+      slides: [],
+      index: 0,
+      timer: null,
+      paused: false,
+    },
     teamFilter: '',
     drawer: {
       open: false,
@@ -476,8 +482,14 @@
     srcLiveCount: $('srcLiveCount'),
     selLiveBadge: $('selLiveBadge'),
     runMeta: $('runMeta'),
+    heroCard: $('heroCard'),
     heroEyebrow: $('heroEyebrow'),
     heroTitle: $('heroTitle'),
+    heroStage: $('heroStage'),
+    heroDots: $('heroDots'),
+    heroNavBtns: $('heroNavBtns'),
+    heroPrev: $('heroPrev'),
+    heroNext: $('heroNext'),
     heroLive: $('heroLive'),
     heroToday: $('heroToday'),
     heroLeagues: $('heroLeagues'),
@@ -1608,10 +1620,186 @@
     }
   }
 
-  /* ---------- Hero 横幅（kantai 演进：玻璃数据胶囊） ---------- */
+  /* ---------- Hero 横幅（看台风格：焦点赛事轮播） ---------- */
+  const HERO_MAX_SLIDES = 5
+  const HERO_AUTO_MS = 6500
+  const HERO_MARQUEE_LEAGUES = new Set(['uefa.champions', 'eng.1', 'esp.1'])
+
+  function heroLogoHtml(src, name) {
+    const fallback = esc((name || '').slice(0, 1) || '⚽')
+    return src
+      ? `<img class="hero-crest" src="${esc(src)}" alt="" loading="eager" data-fallback="${fallback}">`
+      : `<span class="hero-crest hero-crest-fallback">${fallback}</span>`
+  }
+
+  function pickHeroMatches() {
+    let pool = getActiveFixtures()
+    if (!pool.length) {
+      pool = []
+      for (const l of state.snapshot?.leagues || []) {
+        for (const f of l.fixtures || []) pool.push(f)
+      }
+    }
+    if (!pool.length) return []
+
+    const nowMs = Date.now()
+    const seen = new Set()
+    const unique = []
+    for (const f of pool) {
+      if (!f || seen.has(f.id)) continue
+      seen.add(f.id)
+      unique.push(f)
+    }
+
+    const boost = (f) => {
+      let s = 0
+      if (isFav(f.league, f.home?.id) || isFav(f.league, f.away?.id)) s += 100
+      if (HERO_MARQUEE_LEAGUES.has(f.league)) s += 20
+      else if (f.league === 'ita.1' || f.league === 'ger.1' || f.league === 'fra.1') s += 10
+      else if (f.league === 'uefa.europa') s += 14
+      if (!f.timeTbd) s += 3
+      return s
+    }
+
+    const live = []
+    const soon = []
+    const later = []
+    const done = []
+    for (const f of unique) {
+      const koMs = f.ko ? new Date(f.ko).getTime() : 0
+      if (f.status === 'in') live.push(f)
+      else if (f.status === 'pre') {
+        if (koMs && koMs - nowMs <= 72 * 3600 * 1000 && koMs >= nowMs - 6 * 3600 * 1000) soon.push(f)
+        else later.push(f)
+      } else if (f.status === 'post') {
+        done.push(f)
+      }
+    }
+
+    live.sort((a, b) => boost(b) - boost(a))
+    soon.sort((a, b) => {
+      const diff = boost(b) - boost(a)
+      if (diff !== 0) return diff
+      return (new Date(a.ko).getTime() || 0) - (new Date(b.ko).getTime() || 0)
+    })
+    done.sort((a, b) => {
+      const tDiff = (new Date(b.ko).getTime() || 0) - (new Date(a.ko).getTime() || 0)
+      if (Math.abs(tDiff) > 24 * 3600 * 1000) return tDiff
+      const goalScore = (x) => ((x.home?.score || 0) + (x.away?.score || 0))
+      return (boost(b) + goalScore(b)) - (boost(a) + goalScore(a))
+    })
+    later.sort((a, b) => {
+      const tA = new Date(a.ko).getTime() || Number.MAX_SAFE_INTEGER
+      const tB = new Date(b.ko).getTime() || Number.MAX_SAFE_INTEGER
+      return tA - tB
+    })
+
+    return [...live, ...soon, ...done, ...later].slice(0, HERO_MAX_SLIDES)
+  }
+
+  function renderHeroSlide() {
+    if (!els.heroStage) return
+    const slides = state.hero.slides
+    if (!slides.length) {
+      els.heroStage.innerHTML = `<div class="hero-fallback">
+        <h1 id="heroTitle">球赛一站通</h1>
+        <p class="hero-fallback-sub">五大联赛 &amp; 欧冠欧联 · 实时比分与正版观赛导航</p>
+      </div>`
+      if (els.heroNavBtns) els.heroNavBtns.hidden = true
+      if (els.heroDots) els.heroDots.hidden = true
+      return
+    }
+
+    if (state.hero.index >= slides.length || state.hero.index < 0) state.hero.index = 0
+    const f = slides[state.hero.index]
+    const meta = LEAGUE_META[f.league] || LEAGUE_META.all
+    const isLive = f.status === 'in'
+    const isDone = f.status === 'post'
+    const showScore = (isLive || isDone) && f.home?.score != null && f.away?.score != null
+    const homeFav = isFav(f.league, f.home?.id)
+    const awayFav = isFav(f.league, f.away?.id)
+
+    let centerMain = ''
+    let pillHtml = ''
+    if (showScore) {
+      centerMain = `<div class="hero-score">${f.home.score}<span class="hero-score-dash">-</span>${f.away.score}</div>`
+    } else {
+      centerMain = `<div class="hero-score hero-score--time">${f.timeTbd ? 'VS' : esc(fmtTime(f.ko, state.tz))}</div>`
+    }
+
+    if (isLive) {
+      pillHtml = `<span class="hero-pill is-live"><span class="hero-pill-dot"></span>${esc(f.clock || 'LIVE')}</span>`
+    } else if (isDone) {
+      pillHtml = '<span class="hero-pill is-done">完场</span>'
+    } else if (f.timeTbd) {
+      pillHtml = '<span class="hero-pill is-pre">时间待定</span>'
+    } else {
+      const md = dateInTz(f.ko, state.tz).slice(5).replace('-', '/')
+      pillHtml = `<span class="hero-pill is-pre">${esc(md)} 开赛</span>`
+    }
+
+    els.heroStage.innerHTML = `<div class="hero-matchup${state.silentRender ? '' : ' is-fade'}" data-hero-match="${esc(f.id)}">
+      <div class="hero-league">${esc(meta.name)}</div>
+      <div class="hero-grid">
+        <div class="hero-team home">
+          ${heroLogoHtml(f.home?.logo, f.home?.name)}
+          <button type="button" class="hero-team-name" data-team="${esc(f.home?.id)}" data-league="${esc(f.league)}" title="${esc(f.home?.en || '')}">${homeFav ? '<span class="hero-fav-star">★</span>' : ''}${esc(f.home?.name)}</button>
+        </div>
+        <div class="hero-center">
+          ${centerMain}
+          ${pillHtml}
+        </div>
+        <div class="hero-team away">
+          ${heroLogoHtml(f.away?.logo, f.away?.name)}
+          <button type="button" class="hero-team-name" data-team="${esc(f.away?.id)}" data-league="${esc(f.league)}" title="${esc(f.away?.en || '')}">${awayFav ? '<span class="hero-fav-star">★</span>' : ''}${esc(f.away?.name)}</button>
+        </div>
+      </div>
+    </div>`
+
+    const multi = slides.length > 1
+    if (els.heroNavBtns) els.heroNavBtns.hidden = !multi
+    if (els.heroDots) {
+      els.heroDots.hidden = !multi
+      if (multi) {
+        els.heroDots.innerHTML = slides.map((s, i) =>
+          `<button type="button" class="hero-dot${i === state.hero.index ? ' active' : ''}" role="tab" aria-selected="${i === state.hero.index}" aria-label="第 ${i + 1} 场：${esc(s.home?.name || '')} vs ${esc(s.away?.name || '')}" data-hero-idx="${i}"></button>`
+        ).join('')
+      }
+    }
+  }
+
+  function stopHeroAutoplay() {
+    if (state.hero.timer) {
+      clearInterval(state.hero.timer)
+      state.hero.timer = null
+    }
+  }
+
+  function startHeroAutoplay() {
+    stopHeroAutoplay()
+    if (state.hero.slides.length <= 1 || state.hero.paused || document.hidden) return
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    state.hero.timer = setInterval(() => {
+      if (!state.hero.paused && !document.hidden && state.hero.slides.length > 1) {
+        state.hero.index = (state.hero.index + 1) % state.hero.slides.length
+        renderHeroSlide()
+      }
+    }, HERO_AUTO_MS)
+  }
+
+  function stepHero(delta) {
+    const n = state.hero.slides.length
+    if (n <= 1) return
+    state.hero.index = (state.hero.index + delta + n) % n
+    renderHeroSlide()
+    startHeroAutoplay()
+  }
+
   function renderHero() {
     const meta = LEAGUE_META[state.league] || LEAGUE_META.all
-    if (els.heroEyebrow) els.heroEyebrow.textContent = `${meta.name} · 实时比分`
+    if (els.heroEyebrow) {
+      els.heroEyebrow.textContent = state.league === 'all' ? '焦点赛事' : `${meta.name} · 焦点`
+    }
     const all = getActiveFixtures()
     let live = 0
     let today = 0
@@ -1621,7 +1809,6 @@
       if (dateInTz(f.ko, state.tz) === todayStr) today++
     }
     if (els.heroLive) els.heroLive.textContent = String(live)
-    // 0 场直播时不能还闪着「呼吸灯 + LIVE 0」：语义矛盾，也误导用户以为在更新
     const liveWrap = els.heroLive && els.heroLive.parentElement
     if (liveWrap) {
       liveWrap.classList.toggle('hero-stat-num--idle', live === 0)
@@ -1635,6 +1822,13 @@
         : 1
       els.heroLeagues.textContent = String(n)
     }
+
+    const prevId = state.hero.slides[state.hero.index]?.id
+    state.hero.slides = pickHeroMatches()
+    const keepIdx = prevId ? state.hero.slides.findIndex((x) => x.id === prevId) : -1
+    state.hero.index = keepIdx >= 0 ? keepIdx : 0
+    renderHeroSlide()
+    startHeroAutoplay()
   }
 
   function renderMatchdayStrip() {
@@ -2114,9 +2308,12 @@
     const homeFav = isFav(f.league, f.home.id)
     const awayFav = isFav(f.league, f.away.id)
     const scorersStrip = renderMatchScorers(f)
-    const expandLabel = (isDone || isLive)
-      ? (expanded ? '收起赛况 ▲' : '赛况与事件 ▾')
-      : (expanded ? '收起战绩 ▲' : '对比与交锋 ▾')
+    const expandText = (isDone || isLive)
+      ? (expanded ? '收起赛况' : '赛况与事件')
+      : (expanded ? '收起战绩' : '对比与交锋')
+    const expandLabel = `${expandText}`
+    const homeScoreHtml = `<span class="team-score${isLive ? ' is-live' : ''}${f.home.win ? ' is-win' : ''}">${showScore ? f.home.score : ''}</span>`
+    const awayScoreHtml = `<span class="team-score${isLive ? ' is-live' : ''}${f.away.win ? ' is-win' : ''}">${showScore ? f.away.score : ''}</span>`
 
     return `<article class="match${state.silentRender ? '' : ' row-in'}" data-state="${stateName}" data-match-id="${esc(f.id)}" style="--i:${rowIdx}; --match-accent:${meta.color}">
       <div class="match-main">
@@ -2124,16 +2321,19 @@
         <div class="team home ${f.home.win ? 'win' : ''}">
           ${homeFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
           <button type="button" class="team-name-btn" data-team="${esc(f.home.id)}" data-league="${esc(f.league)}" title="${esc(f.home.en || '')}">${esc(f.home.name)}</button>
+          ${homeScoreHtml}
           ${logo(f.home.logo, f.home.name)}
         </div>
         ${scoreBox}
         <div class="team away ${f.away.win ? 'win' : ''}">
           ${logo(f.away.logo, f.away.name)}
           <button type="button" class="team-name-btn" data-team="${esc(f.away.id)}" data-league="${esc(f.league)}" title="${esc(f.away.en || '')}">${esc(f.away.name)}</button>
+          ${awayScoreHtml}
           ${awayFav ? '<span class="team-fav-mark" title="已关注球队">★</span>' : ''}
         </div>
-        <button type="button" class="match-expand-btn" data-expand="${esc(f.id)}" aria-expanded="${expanded}" title="${expandLabel}">
-          ${expandLabel}
+        <button type="button" class="match-expand-btn" data-expand="${esc(f.id)}" aria-expanded="${expanded}" aria-label="${expandLabel}" title="${expandLabel}">
+          <span class="expand-text">${expandText}</span>
+          <svg class="expand-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
         </button>
       </div>
       ${scorersStrip}
@@ -3704,6 +3904,49 @@
       if (btn) gotoDate(btn.dataset.md)
     })
 
+    // 焦点赛事 Hero 轮播交互
+    if (els.heroPrev) els.heroPrev.addEventListener('click', () => stepHero(-1))
+    if (els.heroNext) els.heroNext.addEventListener('click', () => stepHero(1))
+    if (els.heroDots) {
+      els.heroDots.addEventListener('click', (e) => {
+        const dot = e.target.closest('[data-hero-idx]')
+        if (!dot) return
+        const nextIdx = Number(dot.dataset.heroIdx)
+        if (!Number.isFinite(nextIdx) || nextIdx === state.hero.index) return
+        state.hero.index = nextIdx
+        renderHeroSlide()
+        startHeroAutoplay()
+      })
+    }
+    if (els.heroStage) {
+      els.heroStage.addEventListener('click', (e) => {
+        const teamBtn = e.target.closest('[data-team]')
+        if (teamBtn) {
+          openTeam(teamBtn.dataset.team, teamBtn.dataset.league)
+          return
+        }
+        const matchEl = e.target.closest('[data-hero-match]')
+        if (matchEl?.dataset.heroMatch) {
+          focusMatchById(matchEl.dataset.heroMatch)
+        }
+      })
+    }
+    if (els.heroCard) {
+      els.heroCard.addEventListener('mouseenter', () => { state.hero.paused = true; stopHeroAutoplay() })
+      els.heroCard.addEventListener('mouseleave', () => { state.hero.paused = false; startHeroAutoplay() })
+      let touchStartX = null
+      els.heroCard.addEventListener('touchstart', (e) => {
+        touchStartX = e.touches?.[0]?.clientX ?? null
+      }, { passive: true })
+      els.heroCard.addEventListener('touchend', (e) => {
+        if (touchStartX == null) return
+        const endX = e.changedTouches?.[0]?.clientX ?? touchStartX
+        const dx = endX - touchStartX
+        touchStartX = null
+        if (Math.abs(dx) > 40) stepHero(dx < 0 ? 1 : -1)
+      }, { passive: true })
+    }
+
     // 赛程卡委托（打开球队 / 展开详情 / 空态快捷操作）
     els.fixtures.addEventListener('click', (e) => {
       const teamBtn = e.target.closest('[data-team]')
@@ -3721,10 +3964,15 @@
         const fixture = card ? findFixtureById(id) : null
         if (card && fixture) {
           const isPostOrLive = fixture.status === 'post' || fixture.status === 'in'
+          const nextLabel = isPostOrLive
+            ? (willExpand ? '收起赛况' : '赛况与事件')
+            : (willExpand ? '收起战绩' : '对比与交锋')
           expBtn.setAttribute('aria-expanded', String(willExpand))
-          expBtn.textContent = isPostOrLive
-            ? (willExpand ? '收起赛况 ▲' : '赛况与事件 ▾')
-            : (willExpand ? '收起战绩 ▲' : '对比与交锋 ▾')
+          expBtn.setAttribute('aria-label', nextLabel)
+          expBtn.title = nextLabel
+          const txtEl = expBtn.querySelector('.expand-text')
+          if (txtEl) txtEl.textContent = nextLabel
+          else expBtn.textContent = nextLabel
           const oldExtra = card.querySelector('.match-extra')
           if (oldExtra) oldExtra.remove()
           if (willExpand) {
@@ -4039,15 +4287,19 @@
       }
     })
 
-    // 前后台切换时暂停/恢复自动轮询
+    // 前后台切换时暂停/恢复自动轮询与 Hero 轮播
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         clearTimeout(livePollTimer)
         livePollTimer = null
-      } else if (hasActiveLiveMatch()) {
-        const stale = !state.liveAt || (Date.now() - state.liveAt.getTime() >= LIVE_POLL_MS)
-        if (stale) tryLiveRefresh(false)
-        else scheduleLivePoll()
+        stopHeroAutoplay()
+      } else {
+        startHeroAutoplay()
+        if (hasActiveLiveMatch()) {
+          const stale = !state.liveAt || (Date.now() - state.liveAt.getTime() >= LIVE_POLL_MS)
+          if (stale) tryLiveRefresh(false)
+          else scheduleLivePoll()
+        }
       }
     })
 

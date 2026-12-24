@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#f5f7fa">
+  <meta name="theme-color" content="#f4f6fa">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="球赛一站通">
@@ -177,29 +177,34 @@
     <!-- 中栏：Hero 横幅 + 比赛日选择器 + 赛程分组 + 积分榜 -->
     <section class="main-col">
       <div class="hero-wrap" id="heroWrap">
-        <div class="hero-card fm-lift" id="heroCard">
-          <div class="hero-inner">
-            <div class="hero-title">
-              <span class="hero-eyebrow" id="heroEyebrow">五大联赛 · 实时比分</span>
-              <h1 id="heroTitle">球赛一站通</h1>
+        <div class="hero-card hero-carousel fm-lift" id="heroCard" role="region" aria-roledescription="carousel" aria-label="焦点赛事轮播">
+          <div class="hero-bg" aria-hidden="true"></div>
+          <div class="hero-topbar">
+            <div class="hero-tag">
+              <span class="hero-bolt" aria-hidden="true">⚡</span>
+              <span id="heroEyebrow">焦点赛事</span>
             </div>
-            <div class="hero-stats" id="heroStats">
-              <div class="hero-stat">
-                <span class="hero-stat-label">LIVE</span>
-                <span class="hero-stat-num hero-stat-num--live"><span class="hero-pulse-dot"></span><span id="heroLive">0</span></span>
+            <div class="hero-top-right">
+              <div class="hero-mini-stats" id="heroStats" aria-label="赛事概览">
+                <span class="hero-mini-item hero-stat-num--live"><span class="hero-pulse-dot"></span>直播 <strong id="heroLive">0</strong></span>
+                <span class="hero-mini-sep" aria-hidden="true">·</span>
+                <span class="hero-mini-item">今日 <strong id="heroToday">0</strong></span>
+                <span class="hero-mini-sep" aria-hidden="true">·</span>
+                <span class="hero-mini-item"><strong id="heroLeagues">7</strong> 赛事</span>
               </div>
-              <div class="hero-stats-divider"></div>
-              <div class="hero-stat">
-                <span class="hero-stat-label">今日</span>
-                <span class="hero-stat-num"><span id="heroToday">0</span></span>
-              </div>
-              <div class="hero-stats-divider"></div>
-              <div class="hero-stat">
-                <span class="hero-stat-label">联赛</span>
-                <span class="hero-stat-num"><span id="heroLeagues">0</span></span>
+              <div class="hero-nav-btns" id="heroNavBtns" hidden>
+                <button type="button" class="hero-arrow" id="heroPrev" aria-label="上一场焦点赛事">‹</button>
+                <button type="button" class="hero-arrow" id="heroNext" aria-label="下一场焦点赛事">›</button>
               </div>
             </div>
           </div>
+          <div class="hero-stage" id="heroStage">
+            <div class="hero-fallback">
+              <h1 id="heroTitle">球赛一站通</h1>
+              <p class="hero-fallback-sub">五大联赛 &amp; 欧冠欧联 · 实时比分与正版观赛导航</p>
+            </div>
+          </div>
+          <div class="hero-dots" id="heroDots" role="tablist" aria-label="切换焦点赛事" hidden></div>
         </div>
       </div>
 
