@@ -1,11 +1,11 @@
 /* 球赛一站通 PWA Service Worker
-   缓存名由构建脚本注入内容哈希（11c882f1 → 8 位 hash）。
+   缓存名由构建脚本注入内容哈希（371414b5 → 8 位 hash）。
    为什么必须随构建变化：
    - /css/* 与 /js/* 走 Cache-First 且靠 ?v=<hash> 区分版本，每次部署 URL 都不同，
      如果 CACHE_NAME 固定不变，旧版本资源会永久堆在同一个 cache 里（每次部署 +274KB 且永不回收）。
    - 内容哈希变了 → 新 cache 名 → activate 里自动删掉所有旧 cache，体积不增长。
-   若未经过构建（本地直接开 index.html），11c882f1 保持原样也不影响功能，只会少清理。 */
-const BUILD = '11c882f1'
+   若未经过构建（本地直接开 index.html），371414b5 保持原样也不影响功能，只会少清理。 */
+const BUILD = '371414b5'
 const CACHE_NAME = `fmh-shell-${BUILD}`
 const PRECACHE_URLS = [
   '/',

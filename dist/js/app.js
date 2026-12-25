@@ -3803,7 +3803,7 @@
     state.fifa.error = null
     renderFifa()
     try {
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 16; i++) {
         const res = await fetch('/api/fifa-ranking')
         const data = await res.json().catch(() => null)
         if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`)
@@ -3841,9 +3841,16 @@
       const moveHtml = move > 0 ? `<span class="fifa-move up">▲ ${move}</span>`
         : move < 0 ? `<span class="fifa-move down">▼ ${-move}</span>`
         : '<span class="fifa-move flat">—</span>'
+      const formHtml = (it.form && it.form.length)
+        ? it.form.map((f) => `<span class="fifa-form-dot ${f === 'W' ? 'w' : f === 'L' ? 'l' : 'd'}" title="${f === 'W' ? '胜' : f === 'L' ? '负' : '平'}">${f === 'W' ? '胜' : f === 'L' ? '负' : '平'}</span>`).join('')
+        : '<span class="fifa-form-none">—</span>'
+      const lastHtml = it.lastMatch
+        ? `<span class="fifa-last">${it.lastMatch.gf} - ${it.lastMatch.ga} vs ${esc(FIFA_ZH_SPECIAL[it.lastMatch.opp] || it.lastMatch.opp)}</span>`
+        : ''
       return `<div class="fifa-row${it.code === 'CHN' ? ' is-chn' : ''}">
         <span class="fifa-rank">${it.rank}</span>
-        <span class="fifa-team">${esc(fifaTeamZh(it))}<span class="fifa-code">${esc(it.code)}</span></span>
+        <span class="fifa-team"><img class="fifa-flag" src="https://api.fifa.com/api/v3/picture/flags-sq-3/${esc(it.code)}" alt="" loading="lazy" onerror="this.style.display='none'">${esc(fifaTeamZh(it))}<span class="fifa-code">${esc(it.code)}</span></span>
+        <span class="fifa-form">${formHtml}${lastHtml}</span>
         <span class="fifa-points">${it.points != null ? it.points : '-'}</span>
         ${moveHtml}
       </div>`

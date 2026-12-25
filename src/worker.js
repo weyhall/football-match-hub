@@ -1272,7 +1272,7 @@ const FIFA_CODES = 'ESP FRA ARG ENG POR BRA NED BEL CRO ITA MAR GER COL MEX URU 
 // FIFA ranking-overview 对新一期 FRS id 返回空表，只能逐国查 by-country；
 // Worker 单请求子请求上限约 50，故分批汇总进 KV，前端轮询到 complete。
 async function handleFifaRanking(env, ctx) {
-  const kvKey = 'fifa:ranking:men:v2'
+  const kvKey = 'fifa:ranking:men:v5'
   const ua = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }
   const cached = env.USERS_KV ? await env.USERS_KV.get(kvKey, 'json').catch(() => null) : null
   if (cached?.complete && Date.now() - (cached.fetchedAtMs || 0) < 7 * 86400e3) {
@@ -1291,7 +1291,7 @@ async function handleFifaRanking(env, ctx) {
       if (!r || r.Rank == null) return
       updatedAt = r.PublicationDateUtc || updatedAt
       items.push({
-        rank: r.Rank, code: r.IdCountry || batch[i],
+        rank: r.Rank, code: r.IdCountry || batch[i], teamId: r.IdTeam || null,
         name: r.TeamName?.[0]?.Description || batch[i],
         points: typeof r.TotalPoints === 'number' ? r.TotalPoints : null,
         prevRank: r.PrevRank ?? null,
@@ -1299,10 +1299,47 @@ async function handleFifaRanking(env, ctx) {
       })
     })
     items.sort((a, b) => a.rank - b.rank)
-    const complete = done.size >= FIFA_CODES.length
+    // 战绩分批补：每请求再查 40 队近 18 个月比赛，取最近 5 场胜平负 + 最近一场
+    const formDone = new Set(cached?.formDoneCodes || [])
+    if (done.size >= FIFA_CODES.length) {
+      const need = items.filter((x) => x.teamId && !formDone.has(x.code)).slice(0, 40)
+      const from = new Date(Date.now() - 360 * 86400e3).toISOString().slice(0, 10) + 'T00:00:00Z'
+      const to = new Date(Date.now() + 30 * 86400e3).toISOString().slice(0, 10) + 'T23:59:59Z'
+      await Promise.all(need.map(async (it) => {
+        formDone.add(it.code)
+        try {
+          const d = await fetchJsonWithTimeout(
+            `https://api.fifa.com/api/v3/calendar/matches?language=en&count=60&from=${from}&to=${to}&idTeam=${it.teamId}`,
+            { headers: ua }, 10000)
+          const played = (d?.Results || []).filter((m) =>
+            m.HomeTeamScore != null && m.AwayTeamScore != null &&
+            (m.Home?.IdTeam === it.teamId || m.Away?.IdTeam === it.teamId))
+          played.sort((a, b) => String(a.Date).localeCompare(String(b.Date)))
+          const last5 = played.slice(-5)
+          it.form = last5.map((m) => {
+            const home = m.Home?.IdTeam === it.teamId
+            const gf = home ? m.HomeTeamScore : m.AwayTeamScore
+            const ga = home ? m.AwayTeamScore : m.HomeTeamScore
+            return gf > ga ? 'W' : gf < ga ? 'L' : 'D'
+          })
+          const lm = played[played.length - 1]
+          if (lm) {
+            const home = lm.Home?.IdTeam === it.teamId
+            it.lastMatch = {
+              date: String(lm.Date || '').slice(0, 10),
+              opp: (home ? lm.Away?.Abbreviation : lm.Home?.Abbreviation) || '',
+              gf: home ? lm.HomeTeamScore : lm.AwayTeamScore,
+              ga: home ? lm.AwayTeamScore : lm.HomeTeamScore,
+            }
+          }
+        } catch { /* 单队失败留空，不阻塞 */ }
+      }))
+    }
+    const complete = done.size >= FIFA_CODES.length &&
+      items.every((x) => !x.teamId || formDone.has(x.code))
     const payload = {
       ok: true, source: 'FIFA', complete, updatedAt,
-      doneCodes: [...done], items,
+      doneCodes: [...done], formDoneCodes: [...formDone], items,
       fetchedAt: new Date().toISOString(), fetchedAtMs: Date.now(),
     }
     if (env.USERS_KV) {
