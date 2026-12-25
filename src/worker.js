@@ -2421,7 +2421,7 @@ async function tgSwitchesKeyboard(env, chatId) {
         { text: liveOff ? '📴 实时比分 · 关' : '📡 实时比分 · 开', callback_data: 'menu:live' },
       ],
       [
-        { text: muted ? '🔇 提醒 · 关' : '🔔 提醒 · 开', callback_data: 'menu:notify' },
+        { text: muted ? '🔇 赛前赛后提醒 · 关' : '🔔 赛前赛后提醒 · 开', callback_data: 'menu:notify' },
         { text: commOn ? '📝 中文赛况 · 开' : '📝 中文赛况 · 关', callback_data: 'menu:commentary' },
       ],
       /* 低频操作收进子菜单：调完开关顺手测试；解绑远离主菜单防误触 */
@@ -2448,7 +2448,10 @@ async function tgMenuKeyboard(env, chatId) {
         { text: '🏆 关注赛果', callback_data: 'menu:results' },
       ],
       [
+        { text: '⏭ 下一场', callback_data: 'menu:next' },
         { text: '📰 足球资讯', callback_data: 'menu:news' },
+      ],
+      [
         { text: `🔔 推送开关 · ${onCount}/4 开`, callback_data: 'menu:switches' },
       ],
       [
@@ -2506,6 +2509,7 @@ const TG_HOME_TEXT = '⚽ *球赛一站通 · Telegram 推送*\n\n• 赛前 60 
 const TG_COMMANDS = [
   { command: 'start', description: '打开主菜单' },
   { command: 'today', description: '今日关注赛程（含比分）' },
+  { command: 'next', description: '关注球队下一场' },
   { command: 'news', description: '最新足球资讯（新浪体育）' },
   { command: 'newspush', description: '足球资讯推送开关（开/关）' },
   { command: 'standings', description: '积分榜（五大联赛 / 欧冠 / 欧联）' },
@@ -2513,7 +2517,7 @@ const TG_COMMANDS = [
   { command: 'favs', description: '我的关注球队' },
   { command: 'live', description: '实时比分开关（开/关）' },
   { command: 'commentary', description: '中文逐条赛况开关（开/关，默认关）' },
-  { command: 'notify', description: '全部提醒开关（开/关）' },
+  { command: 'notify', description: '赛前赛后提醒开关（开/关）' },
   { command: 'site', description: '打开球赛一站通' },
   { command: 'test', description: '测试推送是否正常' },
   { command: 'unbind', description: '解绑，停止所有推送' },
@@ -3058,6 +3062,47 @@ async function tgTodayText(env, chatId) {
   return { text: `📅 *关注球队 · 今日赛程（${today}）*\n${rows.join('\n')}`, menu: true, matches }
 }
 
+/* 关注球队接下来的比赛（进行中 + 未开赛，按开赛时间取最近 10 场，跨联赛含欧战） */
+async function tgNextText(env, chatId) {
+  const userKey = await tgGetUserKey(env, chatId)
+  if (!userKey) return { text: '你还未绑定，无法查询赛程。', menu: false }
+  let user = null
+  try { user = JSON.parse((await env.USERS_KV.get(`user:${userKey}`)) || 'null') } catch { /* ignore */ }
+  const snap = await tgLoadSnapshot(env)
+  if (!snap?.leagues?.length) return { text: '赛程数据正在同步，请稍后再试。', menu: false }
+  const favIds = new Set()
+  for (const k of user?.favorites || []) favIds.add(String(k.split(':')[1]))
+  if (!favIds.size) return { text: '你还没有关注任何球队。\n打开球赛一站通 → 管理关注球队 添加主队后，这里会展示。', menu: false }
+  const nowMs = Date.now()
+  const seen = new Set()
+  const picked = []
+  for (const lg of snap.leagues) {
+    for (const f of lg.fixtures || []) {
+      if (!favIds.has(String(f.home.id)) && !favIds.has(String(f.away.id))) continue
+      if (f.status === 'post') continue
+      // 进行中保留；未开赛只取未来（容忍快照延迟 2 小时内刚开赛仍标 pre 的）
+      if (f.status !== 'in' && new Date(f.ko).getTime() < nowMs - 2 * 3600 * 1000) continue
+      if (seen.has(f.id)) continue
+      seen.add(f.id)
+      picked.push({ f, lg })
+    }
+  }
+  picked.sort((a, b) => new Date(a.f.ko) - new Date(b.f.ko))
+  const top = picked.slice(0, 10)
+  if (!top.length) return { text: '⏭ *关注球队下一场*\n暂无已排期的比赛（可能处于休赛期）。', menu: true, matches: [] }
+  const fmtDay = (iso) => new Date(iso).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', weekday: 'short' })
+  const fmtTime = (iso) => new Date(iso).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false })
+  const rows = top.map(({ f, lg }) => {
+    if (f.status === 'in') {
+      const score = `${f.home.score ?? 0} : ${f.away.score ?? 0}`
+      return `🔴 ${f.clock ? `${f.clock} ` : ''}${lg.name} ${f.home.name} ${score} ${f.away.name}`
+    }
+    return `⚪ ${fmtDay(f.ko)} ${fmtTime(f.ko)} ${lg.name} ${f.home.name} vs ${f.away.name}`
+  })
+  const matches = top.map(({ f }) => ({ id: f.id, home: f.home.name, away: f.away.name, hs: f.home.score, as: f.away.score, status: f.status }))
+  return { text: `⏭ *关注球队下一场（最近 ${top.length} 场）*\n${rows.join('\n')}`, menu: true, matches }
+}
+
 /* 关注球队最近完场赛果（比分 + 关键片段时间线）
    perTeam=true：每支关注球队各取最近 1 场（避免同一天多场比赛把某队挤掉） */
 async function tgFavMatchList(env, chatId, limit = 3, perTeam = false) {
@@ -3218,6 +3263,18 @@ async function tgHandleCallback(env, cb) {
       : tgResultKeyboard()
     return tgEditOrSend(env, chatId, mid, r.text, r.menu ? kb : homeKb)
   }
+  if (data === 'menu:next') {
+    const r = await tgNextText(env, chatId)
+    const rows = r.matches || []
+    const btns = rows.slice(0, 6).map((m) => [{
+      text: `${m.status === 'in' ? '🔴' : '⚪'} ${m.home} vs ${m.away}`.slice(0, 60),
+      url: `https://sport.1007.us.ci/?m=${encodeURIComponent(m.id)}`,
+    }])
+    const kb = btns.length
+      ? { inline_keyboard: [...btns, [{ text: '◀ 返回菜单', callback_data: 'menu:home' }]] }
+      : tgResultKeyboard()
+    return tgEditOrSend(env, chatId, mid, r.text, r.menu ? kb : homeKb)
+  }
   if (data === 'stand:menu') {
     const text = '🏅 *积分榜*\n\n选择赛事查看排名，五大联赛 + 欧冠、欧联。\n\n欧冠 / 欧联为 36 队瑞士轮，前 8 直通 16 强。'
     return tgEditOrSend(env, chatId, mid, text, tgStandMenuKeyboard())
@@ -3241,7 +3298,7 @@ async function tgHandleCallback(env, cb) {
   }
   if (data === 'menu:switches') {
     const kb = await tgSwitchesKeyboard(env, chatId)
-    const text = '🔔 *推送开关*\n\n• 资讯推送：足球资讯自动汇总\n• 实时比分：进球/红黄牌即时推送\n• 提醒：赛前提醒与赛后战报总闸\n• 中文赛况：逐条中文赛况（量大）\n\n点按钮切换开/关。'
+    const text = '🔔 *推送开关*\n\n• 资讯推送：足球资讯自动汇总\n• 实时比分：进球/红黄牌即时推送\n• 赛前赛后提醒：开赛前 60 分钟提醒 + 完场战报（关掉则全部推送暂停）\n• 中文赛况：逐条中文赛况（量大）\n\n点按钮切换开/关。'
     return tgEditOrSend(env, chatId, mid, text, kb)
   }
   if (data === 'menu:newspush') {
@@ -3284,8 +3341,8 @@ async function tgHandleCallback(env, cb) {
     else await env.USERS_KV.put(muteKey, '1')
     const kb = await tgSwitchesKeyboard(env, chatId)
     const text = wasMuted
-      ? '✅ *提醒已开启*\n关注球队的赛前/赛后推送会正常弹出通知。'
-      : '🔇 *提醒已关闭*\n关注球队的所有推送已暂停（含赛前提醒、实时比分、赛后战报）。\n需要时再点一次开启。'
+      ? '✅ *赛前赛后提醒已开启*\n关注球队的赛前提醒与赛后战报会正常推送。'
+      : '🔇 *赛前赛后提醒已关闭*\n关注球队的所有推送已暂停（含赛前提醒、实时比分、赛后战报）。\n需要时再点一次开启。'
     return tgEditOrSend(env, chatId, mid, text, kb)
   }
   if (data === 'menu:test') {
@@ -3421,6 +3478,7 @@ async function tgHandleWebhook(request, env, url) {
   // 菜单键里列出的命令，逐个映射到对应的内联按钮逻辑，复用同一套渲染
   const cmdAlias = {
     '/today': 'menu:today',
+    '/next': 'menu:next',
     '/news': 'menu:news',
     '/newspush': 'menu:newspush',
     '/standings': 'stand:menu',
