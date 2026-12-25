@@ -42,12 +42,17 @@
       </div>
 
       <nav class="top-channels" id="topChannels" aria-label="频道快速跳转">
-        <button type="button" class="top-chn active" data-jump="fixtures"><span class="chn-idx">01</span><span class="chn-lbl">赛程</span></button>
-        <button type="button" class="top-chn" data-jump="news"><span class="chn-idx">02</span><span class="chn-lbl">资讯</span></button>
-        <button type="button" class="top-chn" data-jump="standings"><span class="chn-idx">03</span><span class="chn-lbl">积分</span></button>
-        <button type="button" class="top-chn" data-jump="watch"><span class="chn-idx">04</span><span class="chn-lbl">直播</span></button>
-        <button type="button" class="top-chn" data-jump="teams"><span class="chn-idx">05</span><span class="chn-lbl">球队</span></button>
-        <button type="button" class="top-chn" data-jump="fav"><span class="chn-idx">06</span><span class="chn-lbl">关注</span></button>
+        <button type="button" class="top-chn active" data-jump="fixtures"><span class="chn-lbl">比赛</span></button>
+        <button type="button" class="top-chn" data-jump="news"><span class="chn-lbl">资讯</span></button>
+        <button type="button" class="top-chn" data-jump="standings"><span class="chn-lbl">联赛</span></button>
+        <button type="button" class="top-chn" data-jump="fav"><span class="chn-lbl">关注</span></button>
+        <div class="top-more" id="topMore">
+          <button type="button" class="top-chn top-more-btn" aria-haspopup="menu" aria-expanded="false"><span class="chn-lbl">更多</span><svg class="top-more-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="top-more-menu" role="menu" hidden>
+            <button type="button" class="top-more-item" role="menuitem" data-jump="watch">电视转播</button>
+            <button type="button" class="top-more-item" role="menuitem" data-jump="teams">球队</button>
+          </div>
+        </div>
       </nav>
 
       <div class="topbar-tick" aria-hidden="true"></div>

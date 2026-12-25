@@ -4458,3 +4458,39 @@ body[data-page="news"] .news-view { display: block; }
 @media (min-width: 1200px) {
   .layout { grid-template-columns: 216px minmax(0, 1fr) 308px; }
 }
+
+/* 顶栏导航按看台：比赛/资讯/联赛/关注/更多⌄，间距拉开；更多为下拉菜单 */
+@media (min-width: 761px) {
+  .top-channels { gap: 14px; margin-left: var(--sp-6); }
+  .top-chn { padding: 0 8px; font-size: var(--fs-15); }
+  .top-more { position: relative; display: flex; }
+  .top-more-btn { display: inline-flex; align-items: center; gap: 3px; }
+  .top-more-chev { transition: transform var(--dur) var(--ease); }
+  .top-more-btn[aria-expanded="true"] .top-more-chev { transform: rotate(180deg); }
+  .top-more-menu {
+    position: absolute;
+    top: calc(100% - 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 168px;
+    padding: 8px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+    z-index: 60;
+  }
+  .top-more-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: var(--r-1);
+    background: transparent;
+    font-size: var(--fs-14);
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .top-more-item:hover { background: var(--surface-2); color: var(--ink); }
+}

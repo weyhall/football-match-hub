@@ -4152,17 +4152,35 @@
       if (btn) selectLeague(btn.dataset.code)
     })
 
-    // 顶栏 01..06 频道快捷跳转
+    // 顶栏频道快捷跳转（比赛/资讯/联赛/关注 + 更多下拉：电视转播/球队）
+    const topMore = $('topMore')
+    const topMoreBtn = topMore?.querySelector('.top-more-btn')
+    const topMoreMenu = topMore?.querySelector('.top-more-menu')
+    const closeTopMore = () => {
+      if (topMoreMenu) topMoreMenu.hidden = true
+      topMoreBtn?.setAttribute('aria-expanded', 'false')
+    }
+    topMoreBtn?.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const open = topMoreMenu.hidden
+      topMoreMenu.hidden = !open
+      topMoreBtn.setAttribute('aria-expanded', String(open))
+    })
+    document.addEventListener('click', (e) => {
+      if (topMore && !topMore.contains(e.target)) closeTopMore()
+    })
     els.topChannels?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-jump]')
       if (!btn) return
+      closeTopMore()
       const target = btn.dataset.jump
       if (target === 'news') {
         setActivePage('news')
         return
       }
       if (state.page !== 'home') setActivePage('home', { scrollTop: false })
-      els.topChannels.querySelectorAll('.top-chn').forEach((b) => b.classList.toggle('active', b === btn))
+      els.topChannels.querySelectorAll('.top-chn').forEach((b) => b.classList.toggle('active',
+        b === btn || (btn.classList.contains('top-more-item') && b.classList.contains('top-more-btn'))))
       if (target === 'fav') {
         selectLeague('fav')
         return
