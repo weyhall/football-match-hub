@@ -328,7 +328,7 @@
     liveDegraded: false,
     sourcesStatus: null,
     sourcesStatusLoading: false,
-    page: 'home', // 'home' | 'news'
+    page: 'home', // 'home' | 'news' | 'transfer' | 'fifa'
     mobileTab: 'fixtures', // 'fixtures' | 'news' | 'standings' | 'watch' | 'teams' | 'fav'
     watchRegion: 'cn', // 'cn' | 'tw' | 'euus'
     news: {
@@ -339,7 +339,10 @@
       error: null,
       filter: 'ALL',
       loadedOnce: false,
+      mode: 'news', // 'news' | 'transfer'
+      transferItems: null,
     },
+    fifa: { items: [], loadedOnce: false, loading: false, error: null, updatedAt: null, complete: false },
     expandedMatches: new Set(),
     silentRender: false, // 轮询/后台刷新时为 true：不播入场动画、不打断用户视觉焦点
     pendingMatchId: null, // 深链 /?m=<id> 待定位的比赛
@@ -484,6 +487,10 @@
     tgGenLink: $('tgGenLink'),
     tgUnbindBtn: $('tgUnbindBtn'),
     newsView: $('newsView'),
+    newsViewTitle: $('newsViewTitle'),
+    fifaView: $('fifaView'),
+    fifaList: $('fifaList'),
+    fifaMeta: $('fifaMeta'),
     newsFilters: $('newsFilters'),
     newsFeed: $('newsFeed'),
     newsCountMeta: $('newsCountMeta'),
@@ -1302,7 +1309,7 @@
     state.date = todayInTz(state.tz)
 
     const p = new URLSearchParams(location.search)
-    if (p.get('tab') === 'news') state.page = 'news'
+    if (['news', 'transfer', 'fifa'].includes(p.get('tab'))) state.page = p.get('tab')
     const lc = p.get('league')
     if (lc && (lc === 'all' || lc === 'fav' || LEAGUE_CODES.includes(lc))) state.league = lc
     const dt = p.get('date')
@@ -1354,8 +1361,8 @@
 
   function syncUrl() {
     const p = new URLSearchParams()
-    if (state.page === 'news') {
-      p.set('tab', 'news')
+    if (['news', 'transfer', 'fifa'].includes(state.page)) {
+      p.set('tab', state.page)
     } else {
       if (state.league !== 'all') p.set('league', state.league)
       if (state.view === 'day') {
@@ -3743,6 +3750,7 @@
   }
 
   function getFilteredNews() {
+    if (state.news.mode === 'transfer') return state.news.transferItems || []
     if (state.news.filter === 'ALL') return state.news.items
     const re = NEWS_FILTER_RE[state.news.filter]
     if (!re) return state.news.items
@@ -3750,24 +3758,96 @@
   }
 
   function setActivePage(page, { scrollTop = true } = {}) {
-    const safePage = page === 'news' ? 'news' : 'home'
+    const safePage = ['news', 'transfer', 'fifa'].includes(page) ? page : 'home'
     state.page = safePage
-    document.body.dataset.page = safePage
-    if (els.newsView) els.newsView.hidden = (safePage !== 'news')
+    document.body.dataset.page = safePage === 'home' ? 'home' : 'news'
+    if (els.newsView) els.newsView.hidden = !(safePage === 'news' || safePage === 'transfer')
+    if (els.fifaView) els.fifaView.hidden = safePage !== 'fifa'
     if (els.topChannels) {
       els.topChannels.querySelectorAll('.top-chn').forEach((b) => {
         if (safePage === 'news') b.classList.toggle('active', b.dataset.jump === 'news')
+        else if (safePage === 'transfer') b.classList.toggle('active', b.dataset.jump === 'transfer')
+        else if (safePage === 'fifa') b.classList.toggle('active', b.classList.contains('top-more-btn'))
         else if (state.league === 'fav') b.classList.toggle('active', b.dataset.jump === 'fav')
         else b.classList.toggle('active', b.dataset.jump === 'fixtures')
       })
     }
     syncUrl()
-    if (safePage === 'news') {
+    if (safePage === 'news' || safePage === 'transfer') {
       syncDockUI('news')
-      if (!state.news.loadedOnce) loadNews(1)
+      state.news.mode = safePage
+      if (els.newsViewTitle) els.newsViewTitle.textContent = safePage === 'transfer' ? '转会资讯' : '新闻资讯'
+      if (els.newsFilters) els.newsFilters.hidden = safePage === 'transfer'
+      if (safePage === 'transfer' && !state.news.transferItems) loadNews(1, { reset: true })
+      else if (safePage === 'news' && !state.news.loadedOnce) loadNews(1)
       else renderNewsChannel()
     }
+    if (safePage === 'fifa') {
+      syncDockUI('news')
+      if (!state.fifa.loadedOnce) loadFifa()
+      else renderFifa()
+    }
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const FIFA_ZH_SPECIAL = { ENG: '英格兰', SCO: '苏格兰', WAL: '威尔士', NIR: '北爱尔兰', CHN: '中国', HKG: '中国香港', TPE: '中国台北', MAC: '中国澳门', KOR: '韩国', PRK: '朝鲜', IRN: '伊朗', USA: '美国', CIV: '科特迪瓦', COD: '刚果（金）', CGO: '刚果（布）', CPV: '佛得角', TUR: '土耳其', CZE: '捷克', RUS: '俄罗斯', VIE: '越南', MAS: '马来西亚', INA: '印度尼西亚', PHI: '菲律宾', THA: '泰国', SIN: '新加坡', MYA: '缅甸', LAO: '老挝', CAM: '柬埔寨', BRU: '文莱', TLS: '东帝汶', PLE: '巴勒斯坦', KGZ: '吉尔吉斯斯坦', TJK: '塔吉克斯坦', TKM: '土库曼斯坦', UZB: '乌兹别克斯坦', KAZ: '哈萨克斯坦', AZE: '阿塞拜疆', GEO: '格鲁吉亚', ARM: '亚美尼亚', MKD: '北马其顿', BIH: '波黑', MNE: '黑山', KOS: '科索沃', FRO: '法罗群岛', CTA: '中非', MTN: '毛里塔尼亚', GAM: '冈比亚', BFA: '布基纳法索', EQG: '赤道几内亚', STP: '圣多美和普林西比', GNB: '几内亚比绍', SLE: '塞拉利昂', LBR: '利比里亚', SWZ: '斯威士兰', RSA: '南非', CUW: '库拉索', SKN: '圣基茨和尼维斯', LCA: '圣卢西亚', VIN: '圣文森特和格林纳丁斯', ATG: '安提瓜和巴布达', DMA: '多米尼克', GRN: '格林纳达', BRB: '巴巴多斯', TRI: '特立尼达和多巴哥', PUR: '波多黎各', GUM: '关岛', ASA: '美属萨摩亚', COK: '库克群岛', SOL: '所罗门群岛', NCL: '新喀里多尼亚', TAH: '塔希提', VAN: '瓦努阿图', FIJ: '斐济', PNG: '巴布亚新几内亚', SRI: '斯里兰卡', BAN: '孟加拉国', NEP: '尼泊尔', BHU: '不丹', MDV: '马尔代夫', PAK: '巴基斯坦', AFG: '阿富汗', SYR: '叙利亚', LBN: '黎巴嫩', JOR: '约旦', IRQ: '伊拉克', KSA: '沙特阿拉伯', UAE: '阿联酋', QAT: '卡塔尔', KUW: '科威特', BHR: '巴林', OMA: '阿曼', YEM: '也门', ISR: '以色列', ALG: '阿尔及利亚', TUN: '突尼斯', MAR: '摩洛哥', EGY: '埃及', LBY: '利比亚', SDN: '苏丹', SSD: '南苏丹', ETH: '埃塞俄比亚', KEN: '肯尼亚', TAN: '坦桑尼亚', UGA: '乌干达', RWA: '卢旺达', BDI: '布隆迪', MOZ: '莫桑比克', ZAM: '赞比亚', ZIM: '津巴布韦', MWI: '马拉维', NAM: '纳米比亚', BOT: '博茨瓦纳', LES: '莱索托', MAD: '马达加斯加', MRI: '毛里求斯', SEY: '塞舌尔', COM: '科摩罗', DJI: '吉布提', SOM: '索马里', MLI: '马里', NIG: '尼日尔', CHA: '乍得', GUI: '几内亚', BEN: '贝宁', TOG: '多哥', GHA: '加纳', NGA: '尼日利亚', CMR: '喀麦隆', GAB: '加蓬', ANG: '安哥拉', CPV2: '佛得角' }
+  const fifaRegionNames = (() => { try { return new Intl.DisplayNames(['zh-CN'], { type: 'region' }) } catch { return null } })()
+  function fifaTeamZh(it) {
+    if (FIFA_ZH_SPECIAL[it.code]) return FIFA_ZH_SPECIAL[it.code]
+    try { return fifaRegionNames?.of(it.code) || it.name } catch { return it.name }
+  }
+
+  async function loadFifa() {
+    if (state.fifa.loading) return
+    state.fifa.loading = true
+    state.fifa.error = null
+    renderFifa()
+    try {
+      for (let i = 0; i < 8; i++) {
+        const res = await fetch('/api/fifa-ranking')
+        const data = await res.json().catch(() => null)
+        if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+        state.fifa.items = Array.isArray(data.items) ? data.items : []
+        state.fifa.updatedAt = data.updatedAt || null
+        state.fifa.complete = Boolean(data.complete)
+        state.fifa.loadedOnce = true
+        renderFifa()
+        if (state.fifa.complete) break
+        await new Promise((r) => setTimeout(r, 1500))
+      }
+    } catch (err) {
+      state.fifa.error = err?.message || 'FIFA 排名加载失败'
+    } finally {
+      state.fifa.loading = false
+      renderFifa()
+    }
+  }
+
+  function renderFifa() {
+    if (!els.fifaList) return
+    if (els.fifaMeta) {
+      const d = state.fifa.updatedAt ? String(state.fifa.updatedAt).slice(0, 10) : ''
+      els.fifaMeta.textContent = `男子国家队 · FIFA 官方${d ? ` · ${d} 发布` : ''}${state.fifa.complete ? '' : ' · 汇总中…'}`
+    }
+    if (!state.fifa.items.length) {
+      els.fifaList.innerHTML = state.fifa.error
+        ? `<div class="empty"><div class="empty-icon">🏆</div><div class="empty-text">${esc(state.fifa.error)}</div><div class="empty-actions"><button type="button" class="empty-cta" id="fifaRetryBtn">重试加载</button></div></div>`
+        : '<div class="news-skel-row"></div><div class="news-skel-row"></div><div class="news-skel-row"></div>'
+      $('fifaRetryBtn')?.addEventListener('click', () => loadFifa())
+      return
+    }
+    els.fifaList.innerHTML = state.fifa.items.map((it) => {
+      const move = (it.prevRank != null) ? it.prevRank - it.rank : 0
+      const moveHtml = move > 0 ? `<span class="fifa-move up">▲ ${move}</span>`
+        : move < 0 ? `<span class="fifa-move down">▼ ${-move}</span>`
+        : '<span class="fifa-move flat">—</span>'
+      return `<div class="fifa-row${it.code === 'CHN' ? ' is-chn' : ''}">
+        <span class="fifa-rank">${it.rank}</span>
+        <span class="fifa-team">${esc(fifaTeamZh(it))}<span class="fifa-code">${esc(it.code)}</span></span>
+        <span class="fifa-points">${it.points != null ? it.points : '-'}</span>
+        ${moveHtml}
+      </div>`
+    }).join('')
   }
 
   async function loadNews(page = 1, { reset = false } = {}) {
@@ -3790,13 +3870,19 @@
       const { signal, cleanup } = createFetchSignal(new AbortController().signal, 10000)
       let res
       try {
-        res = await fetch(`/api/news?page=${page}&limit=20`, { signal })
+        res = await fetch(state.news.mode === 'transfer' ? '/api/news?cat=transfer' : `/api/news?page=${page}&limit=20`, { signal })
       } finally {
         cleanup()
       }
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`)
       const incoming = Array.isArray(data.items) ? data.items : []
+      if (state.news.mode === 'transfer') {
+        state.news.transferItems = incoming
+        state.news.hasMore = false
+        state.news.loadedOnce = true
+        return
+      }
       const seen = new Set(state.news.items.map((x) => x.id))
       for (const it of incoming) {
         if (!seen.has(it.id)) {
@@ -3826,7 +3912,9 @@
     const list = getFilteredNews()
     if (els.newsCountMeta) {
       if (state.news.items.length) {
-        els.newsCountMeta.textContent = state.news.filter === 'ALL'
+        els.newsCountMeta.textContent = state.news.mode === 'transfer'
+          ? `共 ${list.length} 条 · 转会相关`
+          : state.news.filter === 'ALL'
           ? `共 ${state.news.items.length} 条 · 可续载`
           : `筛选 ${list.length} / ${state.news.items.length} 条`
       } else {
@@ -3841,7 +3929,7 @@
         els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">📰</div><div class="empty-text">${esc(state.news.error)}</div><div class="empty-actions"><button type="button" class="empty-cta" id="newsRetryBtn">重试加载</button></div></div>`
         $('newsRetryBtn')?.addEventListener('click', () => loadNews(1, { reset: true }))
       } else {
-        els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">当前已加载的资讯中暂无该联赛条目，可点击下方「展开更多」继续拉取。</div></div>`
+        els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">${state.news.mode === 'transfer' ? '近期资讯中暂无转会相关条目，稍后再来看看。' : '当前已加载的资讯中暂无该联赛条目，可点击下方「展开更多」继续拉取。'}</div></div>`
       }
     } else {
       const [lead, ...rest] = list
@@ -3880,7 +3968,7 @@
     }
 
     if (els.newsLoadMore && els.newsLoadMoreWrap) {
-      els.newsLoadMoreWrap.hidden = !state.news.loadedOnce && !state.news.loading
+      els.newsLoadMoreWrap.hidden = state.news.mode === 'transfer' || (!state.news.loadedOnce && !state.news.loading)
       els.newsLoadMore.disabled = state.news.loading || !state.news.hasMore
       els.newsLoadMore.textContent = state.news.loading
         ? '加载中…'
@@ -3938,7 +4026,7 @@
   }
 
   async function openNewsArticleById(id) {
-    const item = state.news.items.find((x) => x.id === id)
+    const item = state.news.items.find((x) => x.id === id) || (state.news.transferItems || []).find((x) => x.id === id)
     if (!item || !els.newsModal || !els.newsOverlay) return
     els.newsModalSource.textContent = item.source || '新浪体育'
     els.newsModalDate.textContent = formatNewsDate(item, false)
@@ -4174,8 +4262,8 @@
       if (!btn) return
       closeTopMore()
       const target = btn.dataset.jump
-      if (target === 'news') {
-        setActivePage('news')
+      if (target === 'news' || target === 'transfer' || target === 'fifa') {
+        setActivePage(target)
         return
       }
       if (state.page !== 'home') setActivePage('home', { scrollTop: false })
@@ -4774,9 +4862,9 @@
     renderAuthUI()
     renderTabs()
     renderAll()
-    syncDockUI(state.page === 'news' ? 'news' : (state.league === 'fav' ? 'fav' : 'fixtures'), true)
-    if (state.page === 'news') {
-      setActivePage('news', { scrollTop: false })
+    syncDockUI(['news', 'transfer', 'fifa'].includes(state.page) ? 'news' : (state.league === 'fav' ? 'fav' : 'fixtures'), true)
+    if (['news', 'transfer', 'fifa'].includes(state.page)) {
+      setActivePage(state.page, { scrollTop: false })
     } else {
       document.body.dataset.page = 'home'
     }

@@ -1232,7 +1232,92 @@ async function fetchSinaNewsList(limit = 20, page = 1) {
   return items
 }
 
+const TRANSFER_RE = /转会|签约|加盟|租借|官宣|转会费|解约|续约|自由身|报价|求购|引进|离队|转投|买断|违约金|转会窗|冬窗|夏窗/
+
+async function handleTransferNews(env, ctx) {
+  const kvKey = 'news:transfer:v1'
+  try {
+    const pages = await Promise.all([1, 2, 3, 4, 5, 6].map((pg) =>
+      fetchSinaNewsList(20, pg).catch(() => [])))
+    const seen = new Set()
+    const items = []
+    for (const it of pages.flat()) {
+      if (seen.has(it.id)) continue
+      if (!TRANSFER_RE.test(`${it.title} ${it.keywords || ''} ${it.intro || ''}`)) continue
+      seen.add(it.id)
+      items.push(it)
+    }
+    items.sort((a, b) => (b.ctime || 0) - (a.ctime || 0))
+    const payload = {
+      ok: true, source: '新浪体育', cat: 'transfer', page: 1, limit: items.length,
+      hasMore: false, items: items.slice(0, 60), fetchedAt: new Date().toISOString(),
+    }
+    if (env.USERS_KV && payload.items.length) {
+      const w = env.USERS_KV.put(kvKey, JSON.stringify(payload), { expirationTtl: 1800 }).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(w)
+    }
+    return json(payload, 200, { 'Cache-Control': 'public, max-age=300' })
+  } catch (err) {
+    console.error('[transfer-news] failed:', err?.message)
+    if (env.USERS_KV) {
+      const fb = await env.USERS_KV.get(kvKey, 'json').catch(() => null)
+      if (fb?.items?.length) return json({ ...fb, stale: true }, 200, { 'Cache-Control': 'public, max-age=60' })
+    }
+    return json({ ok: false, error: '转会资讯源暂时不可用，请稍后重试', items: [] }, 502)
+  }
+}
+
+const FIFA_CODES = 'ESP FRA ARG ENG POR BRA NED BEL CRO ITA MAR GER COL MEX URU USA SUI SEN JPN DEN IRN AUT KOR ECU AUS CAN TUR UKR PAN WAL NOR SWE RUS SRB EGY POL PAR ALG CZE GRE HUN SVK SCO CIV NGA TUN CRC PER VEN SVN ROU CMR QAT UZB RSA MLI CHI IRQ KSA COD IRL JOR MKD BFA HON ALB UAE GEO JAM CPV FIN NIR BIH ISL GHA ISR BOL OMA GAB MNE GUI UGA NZL CUW ZAM BUL HAI BHR ANG SLV KOS SYR BEN CHN EQG LUX MOZ GUA PLE BLR THA TRI ARM TJK COM KGZ TAN MAD NAM MTN KEN LBY LBN VIE GAM SDN NIG KAZ IDN TOG PRK SLE MAS AZE ZIM MWI RWA CYP EST GNB SUR NCA CGO IND KUW FRO LVA TKM BOT CTA BDI DOM PHI LBR LTU HKG ETH SOL SKN NCL GUY FIJ LES YEM PUR MDA TAH SGP SWZ MYA AFG ATG VAN LCA BER MLT CUB GRN SSD PNG MDV VIN TPE AND CHA NEP BRB MSR MRI CAM BLZ DMA BRU BAN LAO BHU ASA MNG COK SAM MAC ARU DJI TLS STP CAY SRI TGA PAK GIB SOM GUM SEY LIE BAH TCA VIR VGB AIA SMR'.split(' ')
+
+// FIFA ranking-overview 对新一期 FRS id 返回空表，只能逐国查 by-country；
+// Worker 单请求子请求上限约 50，故分批汇总进 KV，前端轮询到 complete。
+async function handleFifaRanking(env, ctx) {
+  const kvKey = 'fifa:ranking:men:v2'
+  const ua = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }
+  const cached = env.USERS_KV ? await env.USERS_KV.get(kvKey, 'json').catch(() => null) : null
+  if (cached?.complete && Date.now() - (cached.fetchedAtMs || 0) < 7 * 86400e3) {
+    return json(cached, 200, { 'Cache-Control': 'public, max-age=3600' })
+  }
+  try {
+    const done = new Set(cached?.doneCodes || [])
+    const items = Array.isArray(cached?.items) ? cached.items : []
+    const batch = FIFA_CODES.filter((c) => !done.has(c)).slice(0, 40)
+    const rs = await Promise.all(batch.map((c) => fetchJsonWithTimeout(
+      `https://inside.fifa.com/api/rankings/by-country?gender=male&countryCode=${c}&footballType=football&locale=en`,
+      { headers: ua }, 10000).then((d) => d?.rankings?.[0] || null).catch(() => null)))
+    let updatedAt = cached?.updatedAt || null
+    rs.forEach((r, i) => {
+      done.add(batch[i])
+      if (!r || r.Rank == null) return
+      updatedAt = r.PublicationDateUtc || updatedAt
+      items.push({
+        rank: r.Rank, code: r.IdCountry || batch[i],
+        name: r.TeamName?.[0]?.Description || batch[i],
+        points: typeof r.TotalPoints === 'number' ? r.TotalPoints : null,
+        prevRank: r.PrevRank ?? null,
+        prevPoints: typeof r.PrevPoints === 'number' ? r.PrevPoints : null,
+      })
+    })
+    items.sort((a, b) => a.rank - b.rank)
+    const complete = done.size >= FIFA_CODES.length
+    const payload = {
+      ok: true, source: 'FIFA', complete, updatedAt,
+      doneCodes: [...done], items,
+      fetchedAt: new Date().toISOString(), fetchedAtMs: Date.now(),
+    }
+    if (env.USERS_KV) {
+      await env.USERS_KV.put(kvKey, JSON.stringify(payload), { expirationTtl: 14 * 86400 }).catch(() => {})
+    }
+    return json(payload, 200, { 'Cache-Control': 'no-store' })
+  } catch (err) {
+    console.error('[fifa-ranking] failed:', err?.message)
+    if (cached?.items?.length) return json({ ...cached, stale: true }, 200, { 'Cache-Control': 'public, max-age=300' })
+    return json({ ok: false, error: 'FIFA 排名源暂时不可用，请稍后重试', items: [] }, 502)
+  }
+}
+
 async function handleNewsList(request, env, url, ctx) {
+  if (url.searchParams.get('cat') === 'transfer') return handleTransferNews(env, ctx)
   const page = Math.max(1, Math.min(20, parseInt(url.searchParams.get('page') || '1', 10) || 1))
   const limit = Math.max(5, Math.min(30, parseInt(url.searchParams.get('limit') || '20', 10) || 20))
   const cache = caches?.default || null
@@ -1478,6 +1563,9 @@ async function routeApi(request, env, url, ctx) {
   }
   if (url.pathname === '/api/news/article' && method === 'GET') {
     return handleNewsArticle(request, url, ctx)
+  }
+  if (url.pathname === '/api/fifa-ranking' && method === 'GET') {
+    return handleFifaRanking(env, ctx)
   }
 
   if (url.pathname === '/api/me' && method === 'GET') {

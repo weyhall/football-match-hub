@@ -4494,3 +4494,25 @@ body[data-page="news"] .news-view { display: block; }
   }
   .top-more-item:hover { background: var(--surface-2); color: var(--ink); }
 }
+
+/* FIFA 排名页 */
+.fifa-panel { padding: 8px 0; }
+.fifa-head-row, .fifa-row {
+  display: grid;
+  grid-template-columns: 56px 1fr 90px 76px;
+  align-items: center;
+  gap: 12px;
+  padding: 9px var(--card-pad-x);
+}
+.fifa-head-row { font-size: var(--fs-12); color: var(--ink-4); border-bottom: 1px solid var(--line-soft); }
+.fifa-row { border-bottom: 1px solid var(--line-soft); font-size: var(--fs-14); }
+.fifa-row:last-child { border-bottom: 0; }
+.fifa-row.is-chn { background: var(--brand-soft); font-weight: var(--fw-bold); }
+.fifa-rank { font-weight: var(--fw-bold); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.fifa-team { font-weight: var(--fw-medium); }
+.fifa-code { margin-left: 8px; font-size: var(--fs-11); color: var(--ink-4); font-weight: var(--fw-regular); }
+.fifa-points { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); }
+.fifa-move { font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.fifa-move.up { color: #16a34a; }
+.fifa-move.down { color: var(--live-text); }
+.fifa-move.flat { color: var(--ink-4); }
