@@ -2423,15 +2423,16 @@ async function tgMenuKeyboard(env, chatId) {
       ],
       [
         { text: '📰 最新资讯', callback_data: 'menu:news' },
-        { text: newsOff ? '🗞 资讯推送 · 关' : '📰 资讯推送 · 开', callback_data: 'menu:newspush' },
-      ],
-      [
-        { text: liveOff ? '📴 实时比分 · 关' : '📡 实时比分 · 开', callback_data: 'menu:live' },
-        { text: muted ? '🔇 提醒 · 关' : '🔔 提醒 · 开', callback_data: 'menu:notify' },
-      ],
-      [
-        { text: commOn ? '📝 中文赛况 · 开' : '📝 中文赛况 · 关', callback_data: 'menu:commentary' },
         { text: '🧪 测试推送', callback_data: 'menu:test' },
+      ],
+      /* 四个开关集中放一起（2×2），别和查询类按钮混排 */
+      [
+        { text: newsOff ? '🗞 资讯推送 · 关' : '📰 资讯推送 · 开', callback_data: 'menu:newspush' },
+        { text: liveOff ? '📴 实时比分 · 关' : '📡 实时比分 · 开', callback_data: 'menu:live' },
+      ],
+      [
+        { text: muted ? '🔇 提醒 · 关' : '🔔 提醒 · 开', callback_data: 'menu:notify' },
+        { text: commOn ? '📝 中文赛况 · 开' : '📝 中文赛况 · 关', callback_data: 'menu:commentary' },
       ],
       [
         { text: '🌐 打开完整站点', web_app: { url: 'https://sport.1007.us.ci/' } },
