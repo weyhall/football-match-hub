@@ -2398,19 +2398,40 @@ async function tgFetchEvents(leagueCode, matchId, diag) {
 /* ---- 菜单键盘 ----
    开关类按钮（实时比分/提醒）必须把「当前状态」写进文字里，
    否则用户点完就忘了现在是开还是关。 */
-async function tgMenuKeyboard(env, chatId) {
-  let liveOff = false
-  let muted = false
-  let commOn = false
-  let newsOff = false
+async function tgSwitchState(env, chatId) {
+  const st = { liveOff: false, muted: false, commOn: false, newsOff: false }
   if (chatId) {
     try {
-      liveOff = Boolean(await env.USERS_KV.get(`tg:liveoff:${chatId}`))
-      muted = Boolean(await env.USERS_KV.get(`tg:mute:${chatId}`))
-      commOn = Boolean(await env.USERS_KV.get(`tg:commentary:${chatId}`))
-      newsOff = Boolean(await env.USERS_KV.get(`tg:newsoff:${chatId}`))
+      st.liveOff = Boolean(await env.USERS_KV.get(`tg:liveoff:${chatId}`))
+      st.muted = Boolean(await env.USERS_KV.get(`tg:mute:${chatId}`))
+      st.commOn = Boolean(await env.USERS_KV.get(`tg:commentary:${chatId}`))
+      st.newsOff = Boolean(await env.USERS_KV.get(`tg:newsoff:${chatId}`))
     } catch { /* 读不到就按默认（开）显示 */ }
   }
+  return st
+}
+
+/* 「推送开关」子菜单：四个开关 2×2 集中一处，切换后停留在此页 */
+async function tgSwitchesKeyboard(env, chatId) {
+  const { liveOff, muted, commOn, newsOff } = await tgSwitchState(env, chatId)
+  return {
+    inline_keyboard: [
+      [
+        { text: newsOff ? '🗞 资讯推送 · 关' : '📰 资讯推送 · 开', callback_data: 'menu:newspush' },
+        { text: liveOff ? '📴 实时比分 · 关' : '📡 实时比分 · 开', callback_data: 'menu:live' },
+      ],
+      [
+        { text: muted ? '🔇 提醒 · 关' : '🔔 提醒 · 开', callback_data: 'menu:notify' },
+        { text: commOn ? '📝 中文赛况 · 开' : '📝 中文赛况 · 关', callback_data: 'menu:commentary' },
+      ],
+      [{ text: '◀ 返回菜单', callback_data: 'menu:home' }],
+    ],
+  }
+}
+
+async function tgMenuKeyboard(env, chatId) {
+  const { liveOff, muted, commOn, newsOff } = await tgSwitchState(env, chatId)
+  const onCount = [!newsOff, !liveOff, !muted, commOn].filter(Boolean).length
   return {
     inline_keyboard: [
       [
@@ -2425,14 +2446,8 @@ async function tgMenuKeyboard(env, chatId) {
         { text: '📰 最新资讯', callback_data: 'menu:news' },
         { text: '🧪 测试推送', callback_data: 'menu:test' },
       ],
-      /* 四个开关集中放一起（2×2），别和查询类按钮混排 */
       [
-        { text: newsOff ? '🗞 资讯推送 · 关' : '📰 资讯推送 · 开', callback_data: 'menu:newspush' },
-        { text: liveOff ? '📴 实时比分 · 关' : '📡 实时比分 · 开', callback_data: 'menu:live' },
-      ],
-      [
-        { text: muted ? '🔇 提醒 · 关' : '🔔 提醒 · 开', callback_data: 'menu:notify' },
-        { text: commOn ? '📝 中文赛况 · 开' : '📝 中文赛况 · 关', callback_data: 'menu:commentary' },
+        { text: `🔔 推送开关 · ${onCount}/4 开`, callback_data: 'menu:switches' },
       ],
       [
         { text: '🌐 打开完整站点', web_app: { url: 'https://sport.1007.us.ci/' } },
@@ -3225,12 +3240,17 @@ async function tgHandleCallback(env, cb) {
     const r = await tgNewsText(env)
     return tgEditOrSend(env, chatId, mid, r.text, r.menu ? tgNewsKeyboard() : homeKb)
   }
+  if (data === 'menu:switches') {
+    const kb = await tgSwitchesKeyboard(env, chatId)
+    const text = '🔔 *推送开关*\n\n• 资讯推送：足球资讯自动汇总\n• 实时比分：进球/红黄牌即时推送\n• 提醒：赛前提醒与赛后战报总闸\n• 中文赛况：逐条中文赛况（量大）\n\n点按钮切换开/关。'
+    return tgEditOrSend(env, chatId, mid, text, kb)
+  }
   if (data === 'menu:newspush') {
     const key = `tg:newsoff:${chatId}`
     const wasOff = Boolean(await env.USERS_KV.get(key))
     if (wasOff) await env.USERS_KV.delete(key)
     else await env.USERS_KV.put(key, '1')
-    const kb = await tgMenuKeyboard(env, chatId)
+    const kb = await tgSwitchesKeyboard(env, chatId)
     const text = wasOff
       ? '📰 *足球资讯推送已开启*\n有新的国际足坛资讯时将自动汇总推送（含关注球队 ⭐ 高亮）。'
       : '🗞 *足球资讯推送已关闭*\n不再自动推送新闻资讯；你仍可随时点击「最新资讯」或发送 /news 查看。'
@@ -3241,7 +3261,7 @@ async function tgHandleCallback(env, cb) {
     const wasOff = Boolean(await env.USERS_KV.get(key))
     if (wasOff) await env.USERS_KV.delete(key)
     else await env.USERS_KV.put(key, '1')
-    const kb = await tgMenuKeyboard(env, chatId)
+    const kb = await tgSwitchesKeyboard(env, chatId)
     const text = wasOff
       ? '📡 *实时比分已开启*\n关注球队比赛进行中，进球、红黄牌即时推送（含当前分钟与领先情况）。'
       : '📴 *实时比分已关闭*\n比赛进行中不再推送比分变化。\n赛前提醒与赛后战报不受影响。'
@@ -3252,7 +3272,7 @@ async function tgHandleCallback(env, cb) {
     const wasOn = Boolean(await env.USERS_KV.get(key))
     if (wasOn) await env.USERS_KV.delete(key)
     else await env.USERS_KV.put(key, '1')
-    const kb = await tgMenuKeyboard(env, chatId)
+    const kb = await tgSwitchesKeyboard(env, chatId)
     const text = wasOn
       ? '📝 *中文逐条赛况已关闭*\n关注球队比赛进行中不再逐条推送赛况。\n进球/红黄牌实时比分不受影响。'
       : '📝 *中文逐条赛况已开启*\n关注球队比赛进行中，每分钟推送最新赛况（射门、犯规、换人等，中文翻译）。\n量比较大，不想看随时再点一次关闭。'
@@ -3263,7 +3283,7 @@ async function tgHandleCallback(env, cb) {
     const wasMuted = Boolean(await env.USERS_KV.get(muteKey))
     if (wasMuted) await env.USERS_KV.delete(muteKey)
     else await env.USERS_KV.put(muteKey, '1')
-    const kb = await tgMenuKeyboard(env, chatId)
+    const kb = await tgSwitchesKeyboard(env, chatId)
     const text = wasMuted
       ? '✅ *提醒已开启*\n关注球队的赛前/赛后推送会正常弹出通知。'
       : '🔇 *提醒已关闭*\n关注球队的所有推送已暂停（含赛前提醒、实时比分、赛后战报）。\n需要时再点一次开启。'
