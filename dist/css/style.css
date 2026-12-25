@@ -4538,3 +4538,17 @@ body[data-page="news"] .news-view { display: block; }
   .fifa-form-dot { width: 17px; height: 17px; font-size: 10px; }
   .fifa-flag { width: 24px; height: 16px; }
 }
+
+/* 桌面端字号整体 +1px（2026-12-25，Wey 反馈字体偏小） */
+@media (min-width: 761px) {
+  :root {
+    --fs-10: 11px;
+    --fs-12: 13px;
+    --fs-13: 14px;
+    --fs-14: 15px;
+    --fs-15: 16px;
+    --fs-16: 17px;
+    --fs-20: 21px;
+    --fs-24: 25px;
+  }
+}
