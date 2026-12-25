@@ -13,6 +13,7 @@ import os
 import sys
 import urllib.request
 import urllib.error
+import http.client
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 
@@ -22,6 +23,13 @@ PUSH_URL = os.environ.get('PUSH_URL', '')
 SECRET = os.environ.get('PUSH_SECRET', '')
 # 快照增量更新端点：默认从 PUSH_URL 派生出 /api/admin/patch-snapshot，沿用同一个 s=
 PATCH_URL = os.environ.get('PATCH_URL', '')
+# 中文逐条赛况端点：同样从 PUSH_URL 派生
+COMMENTARY_URL = os.environ.get('COMMENTARY_URL', '')
+if not COMMENTARY_URL and PUSH_URL:
+    COMMENTARY_URL = PUSH_URL.replace('/api/tg/live', '/api/tg/commentary')
+# ESPN summary 在 NAS 出口可能被 403；配了中转（如 Cloudflare Worker）就走中转：
+# ESPN_RELAY=https://espn-relay.xxx.workers.dev  ->  /?league=<code>&event=<id>
+ESPN_RELAY = os.environ.get('ESPN_RELAY', '').rstrip('/')
 if not PATCH_URL and PUSH_URL:
     PATCH_URL = PUSH_URL.replace('/api/tg/live', '/api/admin/patch-snapshot')
 PROXY = os.environ.get('HTTPS_PROXY') or os.environ.get('https_proxy') or ''
@@ -102,8 +110,9 @@ def parse_ko(ev):
 def fetch_league(lg):
     """抓单个联赛，返回 (lg, data)，失败返回 (lg, None)"""
     try:
-        return lg, get_json(f'{ESPN}/{lg}/scoreboard')
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+        url = f'{ESPN_RELAY}/?league={lg}' if ESPN_RELAY else f'{ESPN}/{lg}/scoreboard'
+        return lg, get_json(url)
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, http.client.HTTPException) as e:
         print(f'  ! {lg} fetch failed: {e}', file=sys.stderr)
     except json.JSONDecodeError as e:
         print(f'  ! {lg} bad json: {e}', file=sys.stderr)
@@ -179,6 +188,52 @@ def push(matches, url=None):
         return resp.status, resp.read().decode('utf-8', 'replace')
 
 
+
+def fetch_commentary(match):
+    """抓一场进行中比赛的 ESPN summary commentary，翻译后返回上报结构；失败返回 None。
+    只带最后 15 条，Worker 侧按 seq 去重，重复上报无害。"""
+    try:
+        from commentary_zh import translate
+    except ImportError:
+        return None
+    lg, eid = match.get('leagueCode'), match.get('id')
+    if not lg or not eid:
+        return None
+    url = (f'{ESPN_RELAY}/?league={lg}&event={eid}' if ESPN_RELAY
+           else f'{ESPN}/{lg}/summary?event={eid}')
+    try:
+        data = get_json(url, timeout=15)
+    except Exception as e:
+        print(f'  ! commentary {eid} fetch failed: {e}', file=sys.stderr)
+        return None
+    comm = data.get('commentary') or []
+    lines = []
+    for i, c in enumerate(comm):
+        text = (c.get('text') or '').strip()
+        if not text:
+            continue
+        clock = ((c.get('time') or {}).get('displayValue') or '').strip()
+        lines.append({'seq': i, 'text': (f"{clock} " if clock else '') + translate(text)})
+    if not lines:
+        return None
+    return {
+        'id': eid, 'leagueCode': lg, 'league': match.get('league'),
+        'home': match.get('home'), 'away': match.get('away'),
+        'lines': lines[-15:],
+    }
+
+
+def push_commentary(live):
+    """并发抓进行中比赛的逐条赛况并上报 Worker（推送与开关判断都在 Worker 侧）。"""
+    if not live or not COMMENTARY_URL:
+        return None
+    with ThreadPoolExecutor(max_workers=min(8, len(live))) as pool:
+        items = [x for x in pool.map(fetch_commentary, live) if x]
+    if not items:
+        return None
+    return push(items, COMMENTARY_URL)
+
+
 def main():
     if not PUSH_URL or not SECRET:
         print('PUSH_URL / PUSH_SECRET 未配置', file=sys.stderr)
@@ -215,6 +270,14 @@ def main():
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
         msgs.append(f'快照更新失败: {e}')
         rc = 1
+
+    # 3) 中文逐条赛况（只抓进行中；失败不影响上面两步）
+    try:
+        r3 = push_commentary(live)
+        if r3:
+            msgs.append(f'赛况 HTTP {r3[0]} {r3[1][:80]}')
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+        msgs.append(f'赛况上报失败: {e}')
 
     print(f'[{bj}] 进行中{len(live)} 完场{len(finished)} | ' + ' | '.join(msgs))
     return rc
