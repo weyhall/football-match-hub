@@ -3804,7 +3804,7 @@
     renderFifa()
     try {
       for (let i = 0; i < 16; i++) {
-        const res = await fetch('/api/fifa-ranking')
+        const res = await fetch('/api/fifa-ranking', { cache: 'no-cache' })
         const data = await res.json().catch(() => null)
         if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`)
         state.fifa.items = Array.isArray(data.items) ? data.items : []

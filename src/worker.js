@@ -1276,7 +1276,7 @@ async function handleFifaRanking(env, ctx) {
   const ua = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }
   const cached = env.USERS_KV ? await env.USERS_KV.get(kvKey, 'json').catch(() => null) : null
   if (cached?.complete && Date.now() - (cached.fetchedAtMs || 0) < 7 * 86400e3) {
-    return json(cached, 200, { 'Cache-Control': 'public, max-age=3600' })
+    return json(cached, 200, { 'Cache-Control': 'public, max-age=300' })
   }
   try {
     const done = new Set(cached?.doneCodes || [])
