@@ -2424,6 +2424,11 @@ async function tgSwitchesKeyboard(env, chatId) {
         { text: muted ? '🔇 提醒 · 关' : '🔔 提醒 · 开', callback_data: 'menu:notify' },
         { text: commOn ? '📝 中文赛况 · 开' : '📝 中文赛况 · 关', callback_data: 'menu:commentary' },
       ],
+      /* 低频操作收进子菜单：调完开关顺手测试；解绑远离主菜单防误触 */
+      [
+        { text: '🧪 测试推送', callback_data: 'menu:test' },
+        { text: '❌ 解绑', callback_data: 'menu:unbind' },
+      ],
       [{ text: '◀ 返回菜单', callback_data: 'menu:home' }],
     ],
   }
@@ -2443,17 +2448,11 @@ async function tgMenuKeyboard(env, chatId) {
         { text: '🏆 关注赛果', callback_data: 'menu:results' },
       ],
       [
-        { text: '📰 最新资讯', callback_data: 'menu:news' },
-        { text: '🧪 测试推送', callback_data: 'menu:test' },
-      ],
-      [
+        { text: '📰 足球资讯', callback_data: 'menu:news' },
         { text: `🔔 推送开关 · ${onCount}/4 开`, callback_data: 'menu:switches' },
       ],
       [
         { text: '🌐 打开完整站点', web_app: { url: 'https://sport.1007.us.ci/' } },
-      ],
-      [
-        { text: '❌ 解绑', callback_data: 'menu:unbind' },
       ],
     ],
   }
@@ -3253,7 +3252,7 @@ async function tgHandleCallback(env, cb) {
     const kb = await tgSwitchesKeyboard(env, chatId)
     const text = wasOff
       ? '📰 *足球资讯推送已开启*\n有新的国际足坛资讯时将自动汇总推送（含关注球队 ⭐ 高亮）。'
-      : '🗞 *足球资讯推送已关闭*\n不再自动推送新闻资讯；你仍可随时点击「最新资讯」或发送 /news 查看。'
+      : '🗞 *足球资讯推送已关闭*\n不再自动推送新闻资讯；你仍可随时点击「足球资讯」或发送 /news 查看。'
     return tgEditOrSend(env, chatId, mid, text, kb)
   }
   if (data === 'menu:live') {
