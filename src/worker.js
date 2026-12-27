@@ -2776,6 +2776,22 @@ const EV_ICON = { goal: '⚽', pen: '⚽', og: '⚽', red: '🟥', 'yellow-red':
 const EV_TAG = { pen: '点球', og: '乌龙', red: '红牌', 'yellow-red': '两黄变红', yellow: '黄牌', goal: '' }
 const EV_SCORING = new Set(['goal', 'pen', 'og'])
 
+// ESPN scoreboard 偶发不一致：details 已有进球事件、competitor.score 还没更新
+// （2026-12-27 考文垂 76' 进球推送比分仍 0:3）。用进球事件数校正比分，只升不降；
+// 乌龙 teamId 归属不确定，不计入校正。VAR 取消进球后事件消失，比分自然回落并补推。
+function reconcileScore(home, away, events) {
+  let hg = 0, ag = 0
+  for (const e of Array.isArray(events) ? events : []) {
+    if (e?.kind !== 'goal' && e?.kind !== 'pen') continue
+    if (String(e.teamId) === String(home?.id)) hg++
+    else if (String(e.teamId) === String(away?.id)) ag++
+  }
+  return {
+    hs: Math.max(home?.score ?? 0, hg),
+    as: Math.max(away?.score ?? 0, ag),
+  }
+}
+
 function buildPlayerZhIndex(snap, zhJson) {
   const raw = zhJson?.names || {}
   const zhOf = (name, dob) => {
@@ -3811,8 +3827,11 @@ async function tgPushLiveBatch(env, matches) {
   const changed = []
   for (const m of localized) {
     if (!m?.id || m.home?.score == null || m.away?.score == null) continue
-    const sig = `${m.home.score}-${m.away.score}`
     const evAll = Array.isArray(m.events) ? m.events.filter((e) => e?.kind) : []
+    const fixed = reconcileScore(m.home, m.away, evAll)
+    m.home.score = fixed.hs
+    m.away.score = fixed.as
+    const sig = `${m.home.score}-${m.away.score}`
     const evKeys = evAll.map(evKeyOf)
     const key = `tg:live:${m.id}`
     let prev = null
@@ -4176,9 +4195,8 @@ async function tgRunTick(env) {
 
   /* 实时比分：比赛进行中，比分变化才推（进球/即时比分） */
   const pushLive = async (chatId, lg, f, favTeam) => {
-    const hs = f.home.score
-    const as = f.away.score
-    if (hs == null || as == null) return false
+    if (f.home.score == null || f.away.score == null) return false
+    const { hs, as } = reconcileScore(f.home, f.away, f.events)
     const sig = `${hs}-${as}`
     const key = `tg:live:${f.id}`
     let prev = null
