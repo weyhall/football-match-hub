@@ -3893,7 +3893,7 @@ async function tgPushLiveBatch(env, matches) {
         const paren = [tn, tag].filter(Boolean).join('，')
         return `${icon} ${ev.clock || '—'} ${who}${paren ? `（${paren}）` : ''}`
       })
-      if ((m.fresh || []).length > showEv.length) evLines.push(`…共 ${m.fresh.length} 条事件，详情见下方链接`)
+      if ((m.fresh || []).length > showEv.length) evLines.push(`…共 ${m.fresh.length} 条事件`)
 
       let head, tail
       if (m.finished) {
@@ -3908,7 +3908,6 @@ async function tgPushLiveBatch(env, matches) {
         `*${m.home.name} ${hs} : ${as} ${m.away.name}*`,
         ...(evLines.length ? [(m.firstTime && !m.finished ? '本场已发生：' : (m.finished ? '关键事件：' : '')), ...evLines].filter(Boolean) : []),
         tail,
-        `👉 [看直播/详情](https://sport.1007.us.ci/?m=${encodeURIComponent(m.id)})`,
       ].join('\n')
       if (await tgSend(env.TG_BOT_TOKEN, chatId, text)) pushed++
     }
@@ -4150,7 +4149,6 @@ async function tgRunTick(env) {
       `*${favTeam.name}* vs ${sideName(f, favTeam)}`,
       `🕐 ${tgBeijingFmt(new Date(f.ko).getTime())} 开赛（约 ${mins} 分钟后）`,
       `📺 直播：${tv}`,
-      `👉 [打开球赛一站通](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
     ].join('\n')
     return tgSend(env.TG_BOT_TOKEN, chatId, text) ? (pushedCount++, true) : false
   }
@@ -4172,7 +4170,6 @@ async function tgRunTick(env) {
       `🏁 *${lg.name}* · 赛后战报`,
       `*${f.home.name} ${f.home.score ?? '-'} : ${f.away.score ?? '-'} ${f.away.name}*`,
       evText,
-      `👉 [查看详情与数据](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
     ].join('\n')
     return tgSend(env.TG_BOT_TOKEN, chatId, text) ? (pushedCount++, true) : false
   }
@@ -4214,7 +4211,6 @@ async function tgRunTick(env) {
       `*${f.home.name} ${hs} : ${as} ${f.away.name}*`,
       ...evLines,
       `${lead}｜关注：${favTeam.name}（对手 ${opponent}）`,
-      `👉 [看直播/详情](https://sport.1007.us.ci/?m=${encodeURIComponent(f.id)})`,
     ].join('\n')
     return tgSend(env.TG_BOT_TOKEN, chatId, text) ? (pushedCount++, true) : false
   }
