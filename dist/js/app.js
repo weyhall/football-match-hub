@@ -340,7 +340,10 @@
       filter: 'ALL',
       loadedOnce: false,
       mode: 'news', // 'news' | 'transfer'
-      transferItems: null,
+      transferItems: [],
+      transferLoaded: false,
+      transferLoading: false,
+      transferError: null,
     },
     fifa: { items: [], loadedOnce: false, loading: false, error: null, updatedAt: null, complete: false },
     expandedMatches: new Set(),
@@ -1378,7 +1381,7 @@
   function toggleTheme() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
     document.documentElement.dataset.theme = next
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#0f131a' : '#f5f7fa')
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'dark' ? '#0d111a' : '#eef2f7')
     setStored(STORAGE_THEME, next)
     showToast(next === 'dark' ? '已切换至夜间模式' : '已切换至日间模式')
   }
@@ -3555,14 +3558,14 @@
     const srcName = SOURCE_LABEL[state.liveSource] || 'ESPN'
     if (state.live && state.liveAt) {
       const ts = fmtTime(state.liveAt.toISOString(), state.tz)
-      els.dataBadge.textContent = `在线同步 ${ts} · ${srcName}`
+      els.dataBadge.innerHTML = `在线同步 ${esc(ts)}<span class="badge-src"> · ${esc(srcName)}</span>`
       els.dataBadge.title = `点击查看数据新鲜度详情（当前已同步 ${srcName}，基础快照 ${ds}）`
     } else if (state.liveDegraded && state.liveAt) {
       const ts = fmtTime(state.liveAt.toISOString(), state.tz)
-      els.dataBadge.textContent = `兜底模式 ${ts} · ${srcName}`
+      els.dataBadge.innerHTML = `兜底模式 ${esc(ts)}<span class="badge-src"> · ${esc(srcName)}</span>`
       els.dataBadge.title = `实时源暂不可用，已切换 ${srcName}；点击查看详情`
     } else {
-      els.dataBadge.textContent = `快照 ${ds} · ESPN`
+      els.dataBadge.innerHTML = `快照 ${esc(ds)}<span class="badge-src"> · ESPN</span>`
       els.dataBadge.title = `当前使用 ${ds} 生成的数据快照；点击查看新鲜度与多源状态`
     }
   }
@@ -3773,14 +3776,23 @@
       })
     }
     syncUrl()
+    document.querySelectorAll('.subpage-tabs [data-subpage]').forEach((b) => {
+      const active = b.dataset.subpage === safePage
+      b.classList.toggle('active', active)
+      b.setAttribute('aria-selected', String(active))
+    })
     if (safePage === 'news' || safePage === 'transfer') {
       syncDockUI('news')
       state.news.mode = safePage
       if (els.newsViewTitle) els.newsViewTitle.textContent = safePage === 'transfer' ? '转会资讯' : '新闻资讯'
       if (els.newsFilters) els.newsFilters.hidden = safePage === 'transfer'
-      if (safePage === 'transfer' && !state.news.transferItems) loadNews(1, { reset: true })
-      else if (safePage === 'news' && !state.news.loadedOnce) loadNews(1)
-      else renderNewsChannel()
+      if (safePage === 'transfer') {
+        if (!state.news.transferLoaded) loadTransferNews()
+        else renderNewsChannel()
+      } else {
+        if (!state.news.loadedOnce) loadNews(1)
+        else renderNewsChannel()
+      }
     }
     if (safePage === 'fifa') {
       syncDockUI('news')
@@ -3848,13 +3860,45 @@
         ? `<span class="fifa-last">${it.lastMatch.gf} - ${it.lastMatch.ga} vs ${esc(FIFA_ZH_SPECIAL[it.lastMatch.opp] || it.lastMatch.opp)}</span>`
         : ''
       return `<div class="fifa-row${it.code === 'CHN' ? ' is-chn' : ''}">
-        <span class="fifa-rank">${it.rank}</span>
-        <span class="fifa-team"><img class="fifa-flag" src="https://api.fifa.com/api/v3/picture/flags-sq-3/${esc(it.code)}" alt="" loading="lazy" onerror="this.style.display='none'">${esc(fifaTeamZh(it))}<span class="fifa-code">${esc(it.code)}</span></span>
+        <span class="fifa-rank${it.rank <= 3 ? ' is-top' : ''}">${it.rank}</span>
+        <span class="fifa-team"><img class="fifa-flag" src="https://api.fifa.com/api/v3/picture/flags-sq-3/${esc(it.code)}" alt="" loading="lazy" data-news-img="1">${esc(fifaTeamZh(it))}<span class="fifa-code">${esc(it.code)}</span></span>
         <span class="fifa-form">${formHtml}${lastHtml}</span>
-        <span class="fifa-points">${it.points != null ? it.points : '-'}</span>
+        <span class="fifa-points fifa-col-r">${it.points != null ? it.points : '-'}</span>
         ${moveHtml}
       </div>`
     }).join('')
+  }
+
+  async function loadTransferNews({ force = false } = {}) {
+    if (state.news.transferLoading) return
+    if (!force && state.news.transferLoaded) {
+      renderNewsChannel()
+      return
+    }
+    state.news.transferLoading = true
+    state.news.transferError = null
+    if (force) state.news.transferItems = []
+    if (state.page === 'transfer' && els.newsFeed && !state.news.transferItems.length) {
+      els.newsFeed.innerHTML = '<div class="news-skel-hero"></div><div class="news-skel-row"></div><div class="news-skel-row"></div><div class="news-skel-row"></div>'
+    }
+    try {
+      const { signal, cleanup } = createFetchSignal(new AbortController().signal, 12000)
+      let res
+      try {
+        res = await fetch('/api/news?cat=transfer', { signal })
+      } finally {
+        cleanup()
+      }
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+      state.news.transferItems = Array.isArray(data.items) ? data.items : []
+      state.news.transferLoaded = true
+    } catch (err) {
+      state.news.transferError = err?.message || '转会资讯加载失败'
+    } finally {
+      state.news.transferLoading = false
+      if (state.page === 'transfer') renderNewsChannel()
+    }
   }
 
   async function loadNews(page = 1, { reset = false } = {}) {
@@ -3866,30 +3910,24 @@
       state.news.page = 0
       state.news.hasMore = true
     }
-    if (els.newsLoadMore) {
+    if (state.news.mode === 'news' && els.newsLoadMore) {
       els.newsLoadMore.disabled = true
       els.newsLoadMore.textContent = '加载中…'
     }
-    if ((state.page === 'news' || state.page === 'transfer') && els.newsFeed && (state.news.mode === 'transfer' ? !state.news.transferItems : !state.news.items.length)) {
+    if (state.page === 'news' && !state.news.items.length && els.newsFeed) {
       els.newsFeed.innerHTML = '<div class="news-skel-hero"></div><div class="news-skel-row"></div><div class="news-skel-row"></div><div class="news-skel-row"></div>'
     }
     try {
       const { signal, cleanup } = createFetchSignal(new AbortController().signal, 10000)
       let res
       try {
-        res = await fetch(state.news.mode === 'transfer' ? '/api/news?cat=transfer' : `/api/news?page=${page}&limit=20`, { signal })
+        res = await fetch(`/api/news?page=${page}&limit=20`, { signal })
       } finally {
         cleanup()
       }
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`)
       const incoming = Array.isArray(data.items) ? data.items : []
-      if (state.news.mode === 'transfer') {
-        state.news.transferItems = incoming
-        state.news.hasMore = false
-        state.news.loadedOnce = true
-        return
-      }
       const seen = new Set(state.news.items.map((x) => x.id))
       for (const it of incoming) {
         if (!seen.has(it.id)) {
@@ -3904,13 +3942,16 @@
       state.news.error = err?.message || '资讯加载失败'
     } finally {
       state.news.loading = false
-      renderNewsChannel()
+      if (state.page === 'news') renderNewsChannel()
       renderSideNews()
     }
   }
 
   function renderNewsChannel() {
     if (!els.newsFeed) return
+    const isTransfer = state.news.mode === 'transfer'
+    const isLoading = isTransfer ? state.news.transferLoading : state.news.loading
+    const errMsg = isTransfer ? state.news.transferError : state.news.error
     if (els.newsFilters) {
       els.newsFilters.querySelectorAll('[data-news-filter]').forEach((b) => {
         b.classList.toggle('active', b.dataset.newsFilter === state.news.filter)
@@ -3918,10 +3959,10 @@
     }
     const list = getFilteredNews()
     if (els.newsCountMeta) {
-      if (state.news.items.length) {
-        els.newsCountMeta.textContent = state.news.mode === 'transfer'
-          ? `共 ${list.length} 条 · 转会相关`
-          : state.news.filter === 'ALL'
+      if (isTransfer) {
+        els.newsCountMeta.textContent = isLoading ? '筛选中…' : `共 ${list.length} 条 · 转会相关`
+      } else if (state.news.items.length) {
+        els.newsCountMeta.textContent = state.news.filter === 'ALL'
           ? `共 ${state.news.items.length} 条 · 可续载`
           : `筛选 ${list.length} / ${state.news.items.length} 条`
       } else {
@@ -3930,13 +3971,13 @@
     }
 
     if (!list.length) {
-      if (state.news.loading) {
+      if (isLoading) {
         els.newsFeed.innerHTML = '<div class="news-skel-hero"></div><div class="news-skel-row"></div><div class="news-skel-row"></div><div class="news-skel-row"></div>'
-      } else if (state.news.error) {
-        els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">📰</div><div class="empty-text">${esc(state.news.error)}</div><div class="empty-actions"><button type="button" class="empty-cta" id="newsRetryBtn">重试加载</button></div></div>`
-        $('newsRetryBtn')?.addEventListener('click', () => loadNews(1, { reset: true }))
+      } else if (errMsg) {
+        els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">📰</div><div class="empty-text">${esc(errMsg)}</div><div class="empty-actions"><button type="button" class="empty-cta" id="newsRetryBtn">重试加载</button></div></div>`
+        $('newsRetryBtn')?.addEventListener('click', () => (isTransfer ? loadTransferNews({ force: true }) : loadNews(1, { reset: true })))
       } else {
-        els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">${state.news.mode === 'transfer' ? '近期资讯中暂无转会相关条目，稍后再来看看。' : '当前已加载的资讯中暂无该联赛条目，可点击下方「展开更多」继续拉取。'}</div></div>`
+        els.newsFeed.innerHTML = `<div class="empty"><div class="empty-icon">🔍</div><div class="empty-text">${isTransfer ? '近期资讯中暂无转会相关条目，稍后再来看看。' : '当前已加载的资讯中暂无该联赛条目，可点击下方「展开更多」继续拉取。'}</div></div>`
       }
     } else {
       const [lead, ...rest] = list
@@ -4306,8 +4347,14 @@
       })
     }
     if (els.newsRefreshBtn) {
-      els.newsRefreshBtn.addEventListener('click', () => loadNews(1, { reset: true }))
+      els.newsRefreshBtn.addEventListener('click', () => {
+        if (state.news.mode === 'transfer') loadTransferNews({ force: true })
+        else loadNews(1, { reset: true })
+      })
     }
+    document.querySelectorAll('.subpage-tabs [data-subpage]').forEach((btn) => {
+      btn.addEventListener('click', () => setActivePage(btn.dataset.subpage))
+    })
     els.newsView?.addEventListener('click', (e) => {
       const navBtn = e.target.closest('[data-news-nav]')
       if (navBtn) {

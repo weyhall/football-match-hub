@@ -229,6 +229,15 @@ function sanitizeFavorites(arr) {
   return out
 }
 
+async function kvGetJson(env, key) {
+  if (!env?.USERS_KV) return null
+  try {
+    return await env.USERS_KV.get(key, 'json')
+  } catch {
+    return null
+  }
+}
+
 async function readJsonBody(request) {
   const ct = request.headers.get('Content-Type') || ''
   if (!ct.includes('application/json')) return null
@@ -1259,10 +1268,8 @@ async function handleTransferNews(env, ctx) {
     return json(payload, 200, { 'Cache-Control': 'public, max-age=300' })
   } catch (err) {
     console.error('[transfer-news] failed:', err?.message)
-    if (env.USERS_KV) {
-      const fb = await env.USERS_KV.get(kvKey, 'json').catch(() => null)
-      if (fb?.items?.length) return json({ ...fb, stale: true }, 200, { 'Cache-Control': 'public, max-age=60' })
-    }
+    const fb = await kvGetJson(env, kvKey)
+    if (fb?.items?.length) return json({ ...fb, stale: true }, 200, { 'Cache-Control': 'public, max-age=60' })
     return json({ ok: false, error: '转会资讯源暂时不可用，请稍后重试', items: [] }, 502)
   }
 }
@@ -1274,7 +1281,7 @@ const FIFA_CODES = 'ESP FRA ARG ENG POR BRA NED BEL CRO ITA MAR GER COL MEX URU 
 async function handleFifaRanking(env, ctx) {
   const kvKey = 'fifa:ranking:men:v5'
   const ua = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }
-  const cached = env.USERS_KV ? await env.USERS_KV.get(kvKey, 'json').catch(() => null) : null
+  const cached = await kvGetJson(env, kvKey)
   if (cached?.complete && Date.now() - (cached.fetchedAtMs || 0) < 7 * 86400e3) {
     return json(cached, 200, { 'Cache-Control': 'public, max-age=300' })
   }
@@ -1827,7 +1834,7 @@ async function routeApi(request, env, url, ctx) {
     try {
       const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
       for (const k of listed) {
-        const c = JSON.parse(await env.USERS_KV.get(k.name) || 'null')
+        const c = await kvGetJson(env, k.name)
         if (c?.userKey === auth.usernameLower) { bound = Number(k.name.slice('tg:chat:'.length)); break }
       }
     } catch { /* ignore */ }
@@ -1852,10 +1859,8 @@ async function routeApi(request, env, url, ctx) {
       const listed = (await env.USERS_KV.list({ prefix: 'tg:chat:' })).keys || []
       for (const k of listed) {
         const chatId = k.name.slice('tg:chat:'.length)
-        let c = null
-        try { c = JSON.parse((await env.USERS_KV.get(k.name)) || 'null') } catch { /* ignore */ }
-        let user = null
-        if (c?.userKey) { try { user = JSON.parse((await env.USERS_KV.get(`user:${c.userKey}`)) || 'null') } catch { /* ignore */ } }
+        const c = await kvGetJson(env, k.name)
+        const user = c?.userKey ? await kvGetJson(env, `user:${c.userKey}`) : null
         const groupId = c?.userKey ? await env.USERS_KV.get(`tg:commgroup:${c.userKey}`) : null
         const topics = []
         if (groupId) {
@@ -2699,10 +2704,8 @@ async function tgEditOrSend(env, chatId, messageId, text, replyMarkup) {
 }
 
 async function tgGetUserKey(env, chatId) {
-  try {
-    const c = JSON.parse((await env.USERS_KV.get(`tg:chat:${chatId}`)) || 'null')
-    return c?.userKey || null
-  } catch { return null }
+  const c = await kvGetJson(env, `tg:chat:${chatId}`)
+  return c?.userKey || null
 }
 
 async function tgLoadSnapshot(env) {
