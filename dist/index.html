@@ -22,7 +22,7 @@
       }catch(e){ d.dataset.theme = 'light'; }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=d49f0eb9">
+  <link rel="stylesheet" href="css/style.css?v=416c29b3">
 </head>
 <body>
   <header class="topbar">
@@ -51,7 +51,6 @@
           <button type="button" class="top-chn top-more-btn" aria-haspopup="menu" aria-expanded="false"><span class="chn-lbl">更多</span><svg class="top-more-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <div class="top-more-menu" role="menu" hidden>
             <button type="button" class="top-more-item" role="menuitem" data-jump="fifa">FIFA 排名</button>
-            <button type="button" class="top-more-item" role="menuitem" data-jump="watch">电视转播</button>
             <button type="button" class="top-more-item" role="menuitem" data-jump="teams">球队</button>
           </div>
         </div>
@@ -289,7 +288,7 @@
       </div>
     </section>
 
-    <!-- 右栏：KPI 计数 + 直播指南 + 球队速查 -->
+    <!-- 右栏：KPI 计数 + 足球要闻 + NBA 速达 + 球队速查 -->
     <aside class="side-col">
       <div class="panel kpi-panel">
         <div class="panel-head">
@@ -327,20 +326,14 @@
         </div>
       </div>
 
-      <div class="panel watch-panel" id="watchPanel">
-        <div class="panel-head">
-          <div class="head-left">
-            <h2>在哪看 · 直播</h2>
-          </div>
-          <span class="panel-sub" id="watchLeagueTag"></span>
+      <button type="button" class="side-nba-promo" id="sideNbaPromo">
+        <div class="side-nba-promo-top">
+          <span class="side-nba-badge">🏀 NBA CHANNEL</span>
+          <span class="side-nba-go" aria-hidden="true">进入频道 →</span>
         </div>
-        <div class="watch-regions" id="watchRegionTabs" role="tablist" aria-label="转播地区切换">
-          <button type="button" class="region-tab active" data-region="cn" role="tab" aria-selected="true">中国大陆</button>
-          <button type="button" class="region-tab" data-region="tw" role="tab" aria-selected="false">台湾地区</button>
-          <button type="button" class="region-tab" data-region="euus" role="tab" aria-selected="false">欧美地区</button>
-        </div>
-        <div id="watchInfo" class="watch-info"></div>
-      </div>
+        <div class="side-nba-title">NBA 篮球频道</div>
+        <div class="side-nba-sub">实时比分 · 分节数据 · 东西部战绩榜 · 热点要闻</div>
+      </button>
 
       <div class="panel teams-panel" id="teamsPanel">
         <div class="panel-head">
@@ -418,7 +411,7 @@
             <div class="news-quick-links">
               <button type="button" class="news-quick-link" data-news-nav="fixtures"><span>今日赛程</span><span aria-hidden="true">→</span></button>
               <button type="button" class="news-quick-link" data-news-nav="standings"><span>联赛积分榜</span><span aria-hidden="true">→</span></button>
-              <button type="button" class="news-quick-link" data-news-nav="watch"><span>直播指南</span><span aria-hidden="true">→</span></button>
+              <button type="button" class="news-quick-link" data-news-nav="nba"><span>🏀 NBA 频道</span><span aria-hidden="true">→</span></button>
               <button type="button" class="news-quick-link" data-news-nav="fav"><span>我的关注</span><span aria-hidden="true">→</span></button>
             </div>
           </div>
@@ -769,8 +762,17 @@
         </svg>
         <span class="dock-label">赛程</span>
       </button>
-      <button type="button" class="dock-item" data-dock="news" role="tab" aria-selected="false">
+      <button type="button" class="dock-item" data-dock="nba" role="tab" aria-selected="false">
         <span class="dock-num">02</span>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M3 12h18"/><path d="M12 3v18"/>
+          <path d="M5.6 5.6a12 12 0 0 1 0 12.8"/><path d="M18.4 5.6a12 12 0 0 0 0 12.8"/>
+        </svg>
+        <span class="dock-label">NBA</span>
+      </button>
+      <button type="button" class="dock-item" data-dock="news" role="tab" aria-selected="false">
+        <span class="dock-num">03</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/>
           <path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/>
@@ -778,21 +780,13 @@
         <span class="dock-label">资讯</span>
       </button>
       <button type="button" class="dock-item" data-dock="standings" role="tab" aria-selected="false">
-        <span class="dock-num">03</span>
+        <span class="dock-num">04</span>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="18" y1="20" x2="18" y2="10"/>
           <line x1="12" y1="20" x2="12" y2="4"/>
           <line x1="6" y1="20" x2="6" y2="14"/>
         </svg>
         <span class="dock-label">积分</span>
-      </button>
-      <button type="button" class="dock-item" data-dock="watch" role="tab" aria-selected="false">
-        <span class="dock-num">04</span>
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="2" y="7" width="20" height="14" rx="2"/>
-          <polyline points="17 2 12 7 7 2"/>
-        </svg>
-        <span class="dock-label">直播</span>
       </button>
       <button type="button" class="dock-item" data-dock="teams" role="tab" aria-selected="false">
         <span class="dock-num">05</span>
@@ -821,6 +815,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="js/tma.js?v=efecf059"></script>
-  <script src="js/app.js?v=2dd676d9"></script>
+  <script src="js/app.js?v=a5550830"></script>
 </body>
 </html>

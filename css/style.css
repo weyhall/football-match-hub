@@ -3130,20 +3130,14 @@ html[data-theme="dark"] .player-pos[data-pos="D"] { color: #86efac; background: 
   body[data-mobile-tab="standings"] .side-col,
   body[data-mobile-tab="standings"] .src-filters { display: none; }
 
-  body[data-mobile-tab="watch"] .hero-wrap,
-  body[data-mobile-tab="watch"] .left-col,
-  body[data-mobile-tab="watch"] .main-col,
-  body[data-mobile-tab="watch"] .kpi-panel,
-  body[data-mobile-tab="watch"] .side-news-panel,
-  body[data-mobile-tab="watch"] .teams-panel,
-  body[data-mobile-tab="watch"] .pst-panel { display: none; }
+  body[data-mobile-tab="nba"] .layout { display: none; }
 
   body[data-mobile-tab="teams"] .hero-wrap,
   body[data-mobile-tab="teams"] .left-col,
   body[data-mobile-tab="teams"] .main-col,
   body[data-mobile-tab="teams"] .kpi-panel,
   body[data-mobile-tab="teams"] .side-news-panel,
-  body[data-mobile-tab="teams"] .watch-panel,
+  body[data-mobile-tab="teams"] .side-nba-promo,
   body[data-mobile-tab="teams"] .pst-panel { display: none; }
 
   body[data-mobile-tab="fav"] .side-col { display: none; }
@@ -5442,4 +5436,461 @@ html[data-theme="dark"] .nba-st-num.is-pos { color: #6ee7b7; }
   .nba-games-grid { grid-template-columns: 1fr; padding: 12px; gap: 10px; }
   .nba-col-hide-sm, .nba-st-abbr { display: none; }
   .nba-standings-table th, .nba-standings-table td { padding: 8px 6px; font-size: var(--fs-12); }
+}
+
+/* ==================================================================
+   深度多彩视觉升级皮肤（V2）
+   全站柔彩画布 · 彩玻顶栏与分频道彩标 · 渐变模块头 · 联赛流式彩行
+   渐变 KPI 卡 · 奖牌级积分榜 · NBA 速达宣传卡 · 资讯/转会/FIFA 彩幅
+   ================================================================== */
+
+/* ---- A. 柔彩多色渐变画布 ---- */
+body {
+  background-color: #edf2ff;
+  background-image:
+    radial-gradient(760px 520px at 4% 0%, rgba(59, 130, 246, 0.22), transparent 64%),
+    radial-gradient(680px 460px at 96% 2%, rgba(168, 85, 247, 0.18), transparent 62%),
+    radial-gradient(620px 460px at 90% 48%, rgba(249, 115, 22, 0.15), transparent 64%),
+    radial-gradient(600px 440px at 6% 62%, rgba(16, 185, 129, 0.15), transparent 64%),
+    radial-gradient(560px 420px at 50% 96%, rgba(244, 63, 94, 0.11), transparent 66%),
+    linear-gradient(155deg, #e9f2ff 0%, #f1ebff 36%, #fff1f5 68%, #ecfdf5 100%);
+  background-attachment: fixed;
+}
+html[data-theme="dark"] body {
+  background-color: #0a0f22;
+  background-image:
+    radial-gradient(760px 520px at 6% 0%, rgba(59, 130, 246, 0.24), transparent 62%),
+    radial-gradient(680px 460px at 94% 4%, rgba(168, 85, 247, 0.22), transparent 62%),
+    radial-gradient(620px 460px at 90% 54%, rgba(234, 88, 12, 0.16), transparent 64%),
+    radial-gradient(600px 440px at 8% 68%, rgba(16, 185, 129, 0.14), transparent 64%),
+    linear-gradient(160deg, #0b1228 0%, #11132e 45%, #0e1729 100%);
+}
+
+/* ---- B. 彩玻顶栏 + 渐变品牌标题 + 分频道专属彩色胶囊 ---- */
+.topbar {
+  border-top: 3.5px solid transparent;
+  border-bottom-color: rgba(99, 102, 241, 0.16);
+  background-color: transparent;
+  background-image:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.90) 0%, rgba(247, 244, 255, 0.90) 45%, rgba(255, 247, 240, 0.90) 100%),
+    linear-gradient(90deg, #2563eb 0%, #7c3aed 25%, #e11d48 50%, #f97316 75%, #10b981 100%);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  box-shadow: 0 6px 24px -18px rgba(79, 70, 229, 0.45);
+}
+html[data-theme="dark"] .topbar {
+  border-bottom-color: rgba(129, 140, 248, 0.24);
+  background-image:
+    linear-gradient(90deg, rgba(16, 22, 44, 0.90) 0%, rgba(24, 18, 46, 0.90) 52%, rgba(28, 19, 36, 0.90) 100%),
+    linear-gradient(90deg, #3b82f6 0%, #8b5cf6 25%, #f43f5e 50%, #fb923c 75%, #34d399 100%);
+  box-shadow: 0 8px 28px -16px rgba(0, 0, 0, 0.72);
+}
+.brand-text h1 {
+  background: linear-gradient(120deg, #1d4ed8 0%, #7c3aed 52%, #e11d48 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-theme="dark"] .brand-text h1 {
+  background: linear-gradient(120deg, #60a5fa 0%, #c084fc 52%, #fb7185 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@media (min-width: 761px) {
+  .top-chn {
+    --chn-color: #2563eb;
+    --chn-bg: rgba(37, 99, 235, 0.11);
+    height: 36px;
+    border-radius: var(--r-full);
+    padding: 0 9px;
+    margin: 0 1px;
+    transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+  }
+  .top-chn::after {
+    bottom: -10px;
+    height: 3px;
+    width: 24px;
+    background: var(--chn-color);
+  }
+  .top-chn[data-jump="fixtures"] { --chn-color: #2563eb; --chn-bg: rgba(37, 99, 235, 0.12); }
+  .top-chn[data-jump="nba"]      { --chn-color: #ea580c; --chn-bg: rgba(234, 88, 12, 0.13); }
+  .top-chn[data-jump="news"]     { --chn-color: #7c3aed; --chn-bg: rgba(124, 58, 237, 0.12); }
+  .top-chn[data-jump="transfer"] { --chn-color: #e11d48; --chn-bg: rgba(225, 29, 72, 0.12); }
+  .top-chn[data-jump="standings"]{ --chn-color: #059669; --chn-bg: rgba(5, 150, 105, 0.12); }
+  .top-chn[data-jump="fav"]      { --chn-color: #d97706; --chn-bg: rgba(217, 119, 6, 0.13); }
+  .top-more-btn                  { --chn-color: #0284c7; --chn-bg: rgba(2, 132, 199, 0.12); }
+
+  .top-chn:hover {
+    background: var(--chn-bg);
+    color: var(--chn-color);
+  }
+  .top-chn.active {
+    background: var(--chn-bg);
+    color: var(--chn-color);
+    font-weight: var(--fw-bold);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chn-color) 24%, transparent);
+  }
+  html[data-theme="dark"] .top-chn[data-jump="fixtures"] { --chn-color: #60a5fa; --chn-bg: rgba(59, 130, 246, 0.22); }
+  html[data-theme="dark"] .top-chn[data-jump="nba"]      { --chn-color: #fb923c; --chn-bg: rgba(234, 88, 12, 0.24); }
+  html[data-theme="dark"] .top-chn[data-jump="news"]     { --chn-color: #c4b5fd; --chn-bg: rgba(139, 92, 246, 0.24); }
+  html[data-theme="dark"] .top-chn[data-jump="transfer"] { --chn-color: #fda4af; --chn-bg: rgba(244, 63, 94, 0.24); }
+  html[data-theme="dark"] .top-chn[data-jump="standings"]{ --chn-color: #6ee7b7; --chn-bg: rgba(16, 185, 129, 0.22); }
+  html[data-theme="dark"] .top-chn[data-jump="fav"]      { --chn-color: #fcd34d; --chn-bg: rgba(245, 158, 11, 0.22); }
+  html[data-theme="dark"] .top-more-btn                  { --chn-color: #7dd3fc; --chn-bg: rgba(14, 165, 233, 0.22); }
+}
+@media (max-width: 1380px) and (min-width: 761px) {
+  .top-chn { padding: 0 7px; font-size: var(--fs-13); }
+}
+@media (min-width: 1400px) {
+  .top-chn { padding: 0 11px; }
+}
+
+/* ---- C. 全站面板彩色顶边 + 轻彩渐变面板头 ---- */
+.panel {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: color-mix(in srgb, var(--panel-c1, #6366f1) 16%, var(--line));
+  border-top: 3px solid var(--panel-c1, #3b82f6);
+  box-shadow: 0 8px 24px -18px color-mix(in srgb, var(--panel-c1, #3b82f6) 38%, rgba(15, 23, 42, 0.24));
+  overflow: hidden;
+}
+html[data-theme="dark"] .panel {
+  background: rgba(19, 27, 48, 0.92);
+  border-color: color-mix(in srgb, var(--panel-c1, #6366f1) 28%, var(--line));
+  border-top-color: var(--panel-c1, #60a5fa);
+  box-shadow: 0 10px 28px -18px rgba(0, 0, 0, 0.72);
+}
+.panel-head {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--panel-c1, #3b82f6) 11%, transparent) 0%,
+    color-mix(in srgb, var(--panel-c2, #8b5cf6) 6%, transparent) 62%,
+    transparent 100%);
+  border-bottom: 1px solid color-mix(in srgb, var(--panel-c1, #3b82f6) 12%, var(--line-soft));
+}
+html[data-theme="dark"] .panel-head {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--panel-c1, #3b82f6) 20%, transparent) 0%,
+    color-mix(in srgb, var(--panel-c2, #8b5cf6) 11%, transparent) 64%,
+    transparent 100%);
+  border-bottom-color: color-mix(in srgb, var(--panel-c1, #6366f1) 22%, var(--line-soft));
+}
+
+.src-panel           { --panel-c1: #6366f1; --panel-c2: #a855f7; }
+.key-panel           { --panel-c1: #f43f5e; --panel-c2: #fb923c; }
+.sel-panel           { --panel-c1: #0ea5e9; --panel-c2: #3b82f6; }
+.fixtures-panel      { --panel-c1: #2563eb; --panel-c2: #7c3aed; }
+.standings-panel     { --panel-c1: #10b981; --panel-c2: #0ea5e9; }
+.kpi-panel           { --panel-c1: #e11d48; --panel-c2: #f97316; }
+.side-news-panel     { --panel-c1: #8b5cf6; --panel-c2: #ec4899; }
+.teams-panel         { --panel-c1: #06b6d4; --panel-c2: #3b82f6; }
+.pst-panel           { --panel-c1: #6366f1; --panel-c2: #06b6d4; }
+.news-main-panel     { --panel-c1: #7c3aed; --panel-c2: #ec4899; }
+.news-source-panel   { --panel-c1: #0ea5e9; --panel-c2: #6366f1; }
+.fifa-panel          { --panel-c1: #059669; --panel-c2: #2563eb; }
+.nba-games-panel     { --panel-c1: #f97316; --panel-c2: #f59e0b; }
+.nba-standings-panel { --panel-c1: #7c3aed; --panel-c2: #2563eb; }
+.nba-news-panel      { --panel-c1: #ec4899; --panel-c2: #f97316; }
+.nba-watch-panel     { --panel-c1: #0ea5e9; --panel-c2: #6366f1; }
+
+/* ---- D. Hero 轮播更耀眼的双色球场灯光 + 精致胶囊 ---- */
+.hero-card.hero-carousel {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 18px 36px -18px rgba(79, 70, 229, 0.58);
+}
+.hero-card.hero-carousel .hero-bg {
+  background:
+    radial-gradient(65% 95% at 12% 0%, rgba(251, 191, 36, 0.28), transparent 60%),
+    radial-gradient(62% 90% at 88% 4%, rgba(56, 189, 248, 0.28), transparent 60%),
+    radial-gradient(50% 60% at 50% 100%, rgba(244, 114, 182, 0.18), transparent 72%);
+}
+.hero-tag {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+.hero-dot.active {
+  background: linear-gradient(90deg, #fde047, #38bdf8) !important;
+  box-shadow: 0 0 10px rgba(253, 224, 71, 0.65);
+}
+
+/* ---- E. 左栏联赛彩按钮 & 比赛日条 & 赛程流式彩行 & 高亮比分盒 ---- */
+.league-tab {
+  border-left: 4px solid transparent;
+  margin-bottom: 2px;
+}
+.tab-dot {
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--tab-color, #2563eb) 26%, transparent);
+}
+.league-tab.active {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--tab-color, #2563eb) 19%, var(--card)) 0%,
+    color-mix(in srgb, var(--tab-color, #2563eb) 6%, var(--card)) 100%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tab-color, #2563eb) 22%, transparent);
+}
+html[data-theme="dark"] .league-tab.active {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--tab-color, #60a5fa) 28%, var(--card)) 0%,
+    color-mix(in srgb, var(--tab-color, #60a5fa) 10%, var(--card)) 100%);
+}
+
+.md-chip.has-match {
+  background: linear-gradient(180deg, rgba(239, 246, 255, 0.9), rgba(238, 242, 255, 0.7));
+  border-color: rgba(99, 102, 241, 0.16);
+}
+html[data-theme="dark"] .md-chip.has-match {
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.14), rgba(99, 102, 241, 0.08));
+  border-color: rgba(99, 102, 241, 0.24);
+}
+.md-chip.active {
+  background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%) !important;
+  box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.65);
+}
+.md-chip.active .md-cnt {
+  background: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+}
+
+.date-divider {
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.10) 0%, rgba(139, 92, 246, 0.07) 52%, rgba(236, 72, 153, 0.05) 100%) !important;
+  border-top: 1px solid rgba(99, 102, 241, 0.12);
+  border-bottom: 1px solid rgba(99, 102, 241, 0.12);
+}
+html[data-theme="dark"] .date-divider {
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.20) 0%, rgba(139, 92, 246, 0.14) 55%, rgba(236, 72, 153, 0.09) 100%) !important;
+  border-color: rgba(129, 140, 248, 0.20);
+}
+
+/* 赛程行按联赛注入柔和主题色渐变底纹 + 4px 鲜明左彩条 */
+.match {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--match-accent, #2563eb) 8%, var(--card)) 0%,
+    var(--card) 34%);
+}
+.match::before {
+  width: 4px;
+  opacity: 0.92;
+}
+.match:hover {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--match-accent, #2563eb) 14%, var(--card)) 0%,
+    color-mix(in srgb, var(--match-accent, #2563eb) 3%, var(--card)) 48%);
+}
+.match[data-state="in"] {
+  background: linear-gradient(90deg, rgba(225, 29, 72, 0.11) 0%, rgba(249, 115, 22, 0.04) 42%, var(--card) 75%);
+}
+html[data-theme="dark"] .match {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--match-accent, #60a5fa) 15%, var(--card)) 0%,
+    var(--card) 38%);
+}
+html[data-theme="dark"] .match:hover {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--match-accent, #60a5fa) 23%, var(--card)) 0%,
+    color-mix(in srgb, var(--match-accent, #60a5fa) 6%, var(--card)) 52%);
+}
+
+/* 比分盒升级 */
+.score-box {
+  background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%) !important;
+  color: #1e3a8a;
+  box-shadow: inset 0 0 0 1px rgba(79, 70, 229, 0.18);
+}
+html[data-theme="dark"] .score-box {
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.24), rgba(99, 102, 241, 0.24)) !important;
+  color: #dbeafe;
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.32);
+}
+.match[data-state="in"] .score-box {
+  background: linear-gradient(135deg, #e11d48 0%, #f97316 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 12px -4px rgba(225, 29, 72, 0.55);
+}
+.badge.live {
+  background: linear-gradient(90deg, #e11d48, #f97316) !important;
+  color: #ffffff !important;
+}
+.match-expand-btn:hover {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.12), rgba(124, 58, 237, 0.12));
+  border-color: rgba(99, 102, 241, 0.36);
+  color: #4f46e5;
+}
+html[data-theme="dark"] .match-expand-btn:hover {
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.42);
+}
+
+/* ---- F. 鲜明渐变 KPI 卡片 ---- */
+.kpi-cell:nth-child(1) {
+  background: linear-gradient(145deg, rgba(255, 228, 230, 0.95) 0%, rgba(255, 237, 213, 0.85) 100%);
+  box-shadow: inset 0 0 0 1px rgba(244, 63, 94, 0.20);
+}
+.kpi-cell:nth-child(2) {
+  background: linear-gradient(145deg, rgba(224, 231, 255, 0.95) 0%, rgba(237, 233, 254, 0.90) 100%);
+  box-shadow: inset 0 0 0 1px rgba(99, 102, 241, 0.22);
+}
+.kpi-cell:nth-child(3) {
+  background: linear-gradient(145deg, rgba(209, 250, 229, 0.95) 0%, rgba(207, 250, 254, 0.90) 100%);
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.22);
+}
+html[data-theme="dark"] .kpi-cell:nth-child(1) {
+  background: linear-gradient(145deg, rgba(225, 29, 72, 0.26) 0%, rgba(234, 88, 12, 0.16) 100%);
+  box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.28);
+}
+html[data-theme="dark"] .kpi-cell:nth-child(2) {
+  background: linear-gradient(145deg, rgba(79, 70, 229, 0.28) 0%, rgba(124, 58, 237, 0.20) 100%);
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.30);
+}
+html[data-theme="dark"] .kpi-cell:nth-child(3) {
+  background: linear-gradient(145deg, rgba(5, 150, 105, 0.26) 0%, rgba(14, 165, 233, 0.18) 100%);
+  box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.28);
+}
+
+/* ---- G. 右栏 NBA 篮球频道多彩入口卡（取代「在哪看·直播」） ---- */
+.side-nba-promo {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  border: 0;
+  border-radius: 14px;
+  padding: 15px 16px;
+  text-align: left;
+  cursor: pointer;
+  color: #ffffff;
+  background: linear-gradient(135deg, #312e81 0%, #9333ea 40%, #ea580c 85%, #f59e0b 100%);
+  box-shadow: 0 12px 26px -14px rgba(234, 88, 12, 0.65);
+  transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+}
+.side-nba-promo::after {
+  content: "";
+  position: absolute;
+  right: -28px;
+  bottom: -36px;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 18px rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+.side-nba-promo:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 16px 32px -14px rgba(234, 88, 12, 0.78);
+}
+.side-nba-promo-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.side-nba-badge {
+  font-size: 10px;
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.06em;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.2);
+}
+.side-nba-go {
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  color: #fef08a;
+}
+.side-nba-title {
+  position: relative;
+  z-index: 1;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-bold);
+  line-height: 1.25;
+}
+.side-nba-sub {
+  position: relative;
+  z-index: 1;
+  font-size: var(--fs-12);
+  color: rgba(255, 255, 255, 0.86);
+  margin-top: 4px;
+}
+
+/* ---- H. 积分榜淡彩表头 + 奖牌级前 3 徽章 ---- */
+table.standings thead tr {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.11) 0%, rgba(14, 165, 233, 0.10) 100%);
+}
+html[data-theme="dark"] table.standings thead tr {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.20) 0%, rgba(14, 165, 233, 0.16) 100%);
+}
+table.standings tbody tr:nth-child(1) .rank-badge {
+  background: linear-gradient(135deg, #f59e0b, #fbbf24) !important;
+  color: #451a03 !important;
+}
+table.standings tbody tr:nth-child(2) .rank-badge {
+  background: linear-gradient(135deg, #94a3b8, #cbd5e1) !important;
+  color: #0f172a !important;
+}
+table.standings tbody tr:nth-child(3) .rank-badge {
+  background: linear-gradient(135deg, #c2410c, #fb923c) !important;
+  color: #ffffff !important;
+}
+table.standings .pts-cell {
+  color: var(--brand-text);
+  font-weight: var(--fw-bold);
+}
+
+/* ---- I. 资讯 / 转会 / FIFA 全彩渐变横幅头卡 ---- */
+.news-head-card {
+  border: 0 !important;
+  color: #ffffff;
+  background: linear-gradient(135deg, #312e81 0%, #6d28d9 48%, #db2777 100%);
+  box-shadow: 0 12px 28px -18px rgba(109, 40, 217, 0.65);
+}
+#newsView[data-news-mode="transfer"] .news-head-card {
+  background: linear-gradient(135deg, #881337 0%, #e11d48 48%, #f97316 100%);
+  box-shadow: 0 12px 28px -18px rgba(225, 29, 72, 0.65);
+}
+#fifaView .news-head-card {
+  background: linear-gradient(135deg, #064e3b 0%, #0d9488 48%, #2563eb 100%);
+  box-shadow: 0 12px 28px -18px rgba(13, 148, 136, 0.65);
+}
+.news-head-card h1 { color: #ffffff !important; }
+.news-head-card .news-more-tag {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+.news-head-card .filter-pill {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+.news-head-card .filter-pill:hover { background: rgba(255, 255, 255, 0.28); }
+.news-head-card .filter-pill.active {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #4c1d95;
+}
+.news-head-card .subpage-tabs { background: rgba(15, 23, 42, 0.26); }
+.news-head-card .subpage-tab { color: rgba(255, 255, 255, 0.86); }
+.news-head-card .subpage-tab.active {
+  background: #ffffff;
+  color: #4c1d95;
+}
+
+/* ---- J. 移动端 Dock 彩色胶囊升级 ---- */
+@media (max-width: 760px) {
+  .dock-pill {
+    background: linear-gradient(135deg, rgba(37, 99, 235, 0.16), rgba(124, 58, 237, 0.16));
+  }
+  body[data-mobile-tab="nba"] .dock-pill {
+    background: linear-gradient(135deg, rgba(234, 88, 12, 0.20), rgba(245, 158, 11, 0.20));
+  }
+  .dock-item[data-dock="nba"].active { color: #ea580c; }
+  html[data-theme="dark"] .dock-item[data-dock="nba"].active { color: #fb923c; }
 }

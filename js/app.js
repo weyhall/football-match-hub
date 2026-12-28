@@ -535,6 +535,7 @@
     nbaNewsRefresh: $('nbaNewsRefresh'),
     nbaNewsList: $('nbaNewsList'),
     mobileSportBar: $('mobileSportBar'),
+    sideNbaPromo: $('sideNbaPromo'),
     newsFilters: $('newsFilters'),
     newsFeed: $('newsFeed'),
     newsCountMeta: $('newsCountMeta'),
@@ -2684,6 +2685,7 @@
 
   /* ---------- 右栏：在哪看 & 球队速查 ---------- */
   function renderWatch() {
+    if (!els.watchInfo || !els.watchLeagueTag) return
     if (els.watchRegionTabs) {
       els.watchRegionTabs.querySelectorAll('[data-region]').forEach((b) => {
         const active = b.dataset.region === state.watchRegion
@@ -3835,6 +3837,7 @@
     if (safePage === 'news' || safePage === 'transfer') {
       syncDockUI('news')
       state.news.mode = safePage
+      if (els.newsView) els.newsView.dataset.newsMode = safePage
       if (els.newsViewTitle) els.newsViewTitle.textContent = safePage === 'transfer' ? '转会资讯' : '新闻资讯'
       if (els.newsFilters) els.newsFilters.hidden = safePage === 'transfer'
       if (safePage === 'transfer') {
@@ -3851,7 +3854,7 @@
       else renderFifa()
     }
     if (safePage === 'nba') {
-      syncDockUI('fixtures')
+      syncDockUI('nba')
       if (els.nbaDatePicker && state.nba.date) els.nbaDatePicker.value = state.nba.date
       if (!state.nba.loadedOnce) {
         state.nba.loadedOnce = true
@@ -4560,7 +4563,7 @@
     }
   }
 
-  const DOCK_TABS = ['fixtures', 'news', 'standings', 'watch', 'teams', 'fav']
+  const DOCK_TABS = ['fixtures', 'nba', 'news', 'standings', 'teams', 'fav']
 
   function setDockPillByIndex(idx, instant = false) {
     if (!els.dockPill) return
@@ -4592,6 +4595,10 @@
 
   function activateMobileTab(tab, { scrollTop = true } = {}) {
     if (!DOCK_TABS.includes(tab)) return
+    if (tab === 'nba') {
+      setActivePage('nba', { scrollTop })
+      return
+    }
     if (tab === 'news') {
       setActivePage('news', { scrollTop })
       return
@@ -4738,7 +4745,7 @@
       if (btn) selectLeague(btn.dataset.code)
     })
 
-    // 顶栏频道快捷跳转（比赛/资讯/联赛/关注 + 更多下拉：电视转播/球队）
+    // 顶栏频道快捷跳转（比赛/NBA/资讯/转会/联赛/关注 + 更多下拉：FIFA排名/球队）
     const topMore = $('topMore')
     const topMoreBtn = topMore?.querySelector('.top-more-btn')
     const topMoreMenu = topMore?.querySelector('.top-more-menu')
@@ -4775,7 +4782,6 @@
       const panelMap = {
         fixtures: $('fixturesPanel'),
         standings: $('standingsPanel'),
-        watch: $('watchPanel'),
         teams: $('teamsPanel'),
       }
       panelMap[target]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -4809,12 +4815,16 @@
       const navBtn = e.target.closest('[data-news-nav]')
       if (navBtn) {
         const target = navBtn.dataset.newsNav
+        if (target === 'nba') {
+          setActivePage('nba')
+          return
+        }
         setActivePage('home', { scrollTop: false })
         if (target === 'fav') selectLeague('fav')
         else {
           if (state.league === 'fav') selectLeague('all')
           syncDockUI(target)
-          const panelMap = { fixtures: $('fixturesPanel'), standings: $('standingsPanel'), watch: $('watchPanel') }
+          const panelMap = { fixtures: $('fixturesPanel'), standings: $('standingsPanel') }
           panelMap[target]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         }
         return
@@ -4836,6 +4846,7 @@
       const target = btn.dataset.sportNav
       setActivePage(target === 'home' ? 'home' : target)
     })
+    els.sideNbaPromo?.addEventListener('click', () => setActivePage('nba'))
 
     // NBA 频道交互
     els.nbaPrevDay?.addEventListener('click', () => loadNbaScoreboard(shiftIsoDate(state.nba.date, -1)))
@@ -5399,7 +5410,7 @@
     renderAuthUI()
     renderTabs()
     renderAll()
-    syncDockUI(['news', 'transfer', 'fifa'].includes(state.page) ? 'news' : (state.league === 'fav' ? 'fav' : 'fixtures'), true)
+    syncDockUI(state.page === 'nba' ? 'nba' : (['news', 'transfer', 'fifa'].includes(state.page) ? 'news' : (state.league === 'fav' ? 'fav' : 'fixtures')), true)
     if (SUBPAGES.includes(state.page)) {
       setActivePage(state.page, { scrollTop: false })
     } else {
