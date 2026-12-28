@@ -8,18 +8,30 @@
   const STORAGE_REGION = 'fmh_watch_region'
 
   const LEAGUE_META = {
-    // 联赛识别色：只用于 7px 圆点与联赛标签。取低饱和深色，保证在 tint 底上可读。
-    all: { code: 'all', name: '全部赛事', en: 'Top 5 + UEFA', color: '#3470d0' },
-    fav: { code: 'fav', name: '我的关注', en: 'My Teams', color: '#8f5f12' },
-    'eng.1': { code: 'eng.1', name: '英超', en: 'Premier League', color: '#6d3fa8' },
-    'esp.1': { code: 'esp.1', name: '西甲', en: 'La Liga', color: '#c0392b' },
-    'ita.1': { code: 'ita.1', name: '意甲', en: 'Serie A', color: '#1b6fa8' },
-    'ger.1': { code: 'ger.1', name: '德甲', en: 'Bundesliga', color: '#8e1b1b' },
-    'fra.1': { code: 'fra.1', name: '法甲', en: 'Ligue 1', color: '#2c3e8f' },
-    'uefa.champions': { code: 'uefa.champions', name: '欧冠', en: 'Champions League', color: '#3f3a9e' },
-    'uefa.europa': { code: 'uefa.europa', name: '欧联', en: 'Europa League', color: '#b45309' },
+    // 联赛识别色：鲜明清晰的现代体育转播配色，兼顾浅色与深色可读性。
+    all: { code: 'all', name: '全部赛事', en: 'Top 5 + UEFA', color: '#2563eb' },
+    fav: { code: 'fav', name: '我的关注', en: 'My Teams', color: '#d97706' },
+    'eng.1': { code: 'eng.1', name: '英超', en: 'Premier League', color: '#7c3aed' },
+    'esp.1': { code: 'esp.1', name: '西甲', en: 'La Liga', color: '#e11d48' },
+    'ita.1': { code: 'ita.1', name: '意甲', en: 'Serie A', color: '#0284c7' },
+    'ger.1': { code: 'ger.1', name: '德甲', en: 'Bundesliga', color: '#dc2626' },
+    'fra.1': { code: 'fra.1', name: '法甲', en: 'Ligue 1', color: '#0d9488' },
+    'uefa.champions': { code: 'uefa.champions', name: '欧冠', en: 'Champions League', color: '#4f46e5' },
+    'uefa.europa': { code: 'uefa.europa', name: '欧联', en: 'Europa League', color: '#ea580c' },
   }
   const LEAGUE_CODES = ['eng.1', 'esp.1', 'ita.1', 'ger.1', 'fra.1', 'uefa.champions', 'uefa.europa']
+  const ESPN_NBA_SITE = 'https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba'
+  const ESPN_NBA_V2 = 'https://site.web.api.espn.com/apis/v2/sports/basketball/nba'
+  const NBA_TEAM_ZH = {
+    ATL: '老鹰', BOS: '凯尔特人', BKN: '篮网', BRK: '篮网', CHA: '黄蜂', CHO: '黄蜂',
+    CHI: '公牛', CLE: '骑士', DAL: '独行侠', DEN: '掘金', DET: '活塞',
+    GS: '勇士', GSW: '勇士', HOU: '火箭', IND: '步行者', LAC: '快船', LAL: '湖人',
+    MEM: '灰熊', MIA: '热火', MIL: '雄鹿', MIN: '森林狼', NO: '鹈鹕', NOP: '鹈鹕',
+    NY: '尼克斯', NYK: '尼克斯', OKC: '雷霆', ORL: '魔术', PHI: '76人',
+    PHX: '太阳', PHO: '太阳', POR: '开拓者', SAC: '国王', SA: '马刺', SAS: '马刺',
+    TOR: '猛龙', UTA: '爵士', UTAH: '爵士', WAS: '奇才', WSH: '奇才',
+  }
+  const SUBPAGES = ['news', 'transfer', 'fifa', 'nba']
   const MAX_FAVORITES = 30
 
   // 各联赛及欧战欧冠/欧联名额/升降级席位规则
@@ -328,7 +340,7 @@
     liveDegraded: false,
     sourcesStatus: null,
     sourcesStatusLoading: false,
-    page: 'home', // 'home' | 'news' | 'transfer' | 'fifa'
+    page: 'home', // 'home' | 'news' | 'transfer' | 'fifa' | 'nba'
     mobileTab: 'fixtures', // 'fixtures' | 'news' | 'standings' | 'watch' | 'teams' | 'fav'
     watchRegion: 'cn', // 'cn' | 'tw' | 'euus'
     news: {
@@ -346,6 +358,20 @@
       transferError: null,
     },
     fifa: { items: [], loadedOnce: false, loading: false, error: null, updatedAt: null, complete: false },
+    nba: {
+      date: '',
+      games: [],
+      standings: { east: [], west: [], season: '' },
+      news: [],
+      conf: 'west',
+      loadingGames: false,
+      loadingStandings: false,
+      loadingNews: false,
+      loadedOnce: false,
+      gamesError: null,
+      standingsError: null,
+      newsError: null,
+    },
     expandedMatches: new Set(),
     silentRender: false, // 轮询/后台刷新时为 true：不播入场动画、不打断用户视觉焦点
     pendingMatchId: null, // 深链 /?m=<id> 待定位的比赛
@@ -494,6 +520,21 @@
     fifaView: $('fifaView'),
     fifaList: $('fifaList'),
     fifaMeta: $('fifaMeta'),
+    nbaView: $('nbaView'),
+    nbaHeroStats: $('nbaHeroStats'),
+    nbaPrevDay: $('nbaPrevDay'),
+    nbaTodayBtn: $('nbaTodayBtn'),
+    nbaNextDay: $('nbaNextDay'),
+    nbaDatePicker: $('nbaDatePicker'),
+    nbaRefreshBtn: $('nbaRefreshBtn'),
+    nbaGamesMeta: $('nbaGamesMeta'),
+    nbaGamesList: $('nbaGamesList'),
+    nbaStandingsSeason: $('nbaStandingsSeason'),
+    nbaConfTabs: $('nbaConfTabs'),
+    nbaStandingsBody: $('nbaStandingsBody'),
+    nbaNewsRefresh: $('nbaNewsRefresh'),
+    nbaNewsList: $('nbaNewsList'),
+    mobileSportBar: $('mobileSportBar'),
     newsFilters: $('newsFilters'),
     newsFeed: $('newsFeed'),
     newsCountMeta: $('newsCountMeta'),
@@ -1312,7 +1353,8 @@
     state.date = todayInTz(state.tz)
 
     const p = new URLSearchParams(location.search)
-    if (['news', 'transfer', 'fifa'].includes(p.get('tab'))) state.page = p.get('tab')
+    if (SUBPAGES.includes(p.get('tab'))) state.page = p.get('tab')
+    state.nba.date = state.date
     const lc = p.get('league')
     if (lc && (lc === 'all' || lc === 'fav' || LEAGUE_CODES.includes(lc))) state.league = lc
     const dt = p.get('date')
@@ -1364,7 +1406,7 @@
 
   function syncUrl() {
     const p = new URLSearchParams()
-    if (['news', 'transfer', 'fifa'].includes(state.page)) {
+    if (SUBPAGES.includes(state.page)) {
       p.set('tab', state.page)
     } else {
       if (state.league !== 'all') p.set('league', state.league)
@@ -1743,6 +1785,7 @@
     if (!els.heroStage) return
     const slides = state.hero.slides
     if (!slides.length) {
+      if (els.heroCard) els.heroCard.dataset.heroLeague = 'all'
       els.heroStage.innerHTML = `<div class="hero-fallback">
         <h1 id="heroTitle">球赛一站通</h1>
         <p class="hero-fallback-sub">五大联赛 &amp; 欧冠欧联 · 实时比分与正版观赛导航</p>
@@ -1754,6 +1797,7 @@
 
     if (state.hero.index >= slides.length || state.hero.index < 0) state.hero.index = 0
     const f = slides[state.hero.index]
+    if (els.heroCard) els.heroCard.dataset.heroLeague = f.league || 'all'
     const meta = LEAGUE_META[f.league] || LEAGUE_META.all
     const isLive = f.status === 'in'
     const isDone = f.status === 'post'
@@ -3761,18 +3805,25 @@
   }
 
   function setActivePage(page, { scrollTop = true } = {}) {
-    const safePage = ['news', 'transfer', 'fifa'].includes(page) ? page : 'home'
+    const safePage = SUBPAGES.includes(page) ? page : 'home'
     state.page = safePage
     document.body.dataset.page = safePage === 'home' ? 'home' : 'news'
     if (els.newsView) els.newsView.hidden = !(safePage === 'news' || safePage === 'transfer')
     if (els.fifaView) els.fifaView.hidden = safePage !== 'fifa'
+    if (els.nbaView) els.nbaView.hidden = safePage !== 'nba'
     if (els.topChannels) {
       els.topChannels.querySelectorAll('.top-chn').forEach((b) => {
         if (safePage === 'news') b.classList.toggle('active', b.dataset.jump === 'news')
         else if (safePage === 'transfer') b.classList.toggle('active', b.dataset.jump === 'transfer')
+        else if (safePage === 'nba') b.classList.toggle('active', b.dataset.jump === 'nba')
         else if (safePage === 'fifa') b.classList.toggle('active', b.classList.contains('top-more-btn'))
         else if (state.league === 'fav') b.classList.toggle('active', b.dataset.jump === 'fav')
         else b.classList.toggle('active', b.dataset.jump === 'fixtures')
+      })
+    }
+    if (els.mobileSportBar) {
+      els.mobileSportBar.querySelectorAll('[data-sport-nav]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.sportNav === safePage)
       })
     }
     syncUrl()
@@ -3799,7 +3850,404 @@
       if (!state.fifa.loadedOnce) loadFifa()
       else renderFifa()
     }
+    if (safePage === 'nba') {
+      syncDockUI('fixtures')
+      if (els.nbaDatePicker && state.nba.date) els.nbaDatePicker.value = state.nba.date
+      if (!state.nba.loadedOnce) {
+        state.nba.loadedOnce = true
+        loadNbaScoreboard(state.nba.date)
+        loadNbaStandings()
+        loadNbaNews()
+      } else {
+        renderNbaView()
+      }
+    }
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  /* ---------- NBA 篮球频道 ---------- */
+  function nbaTeamZh(team) {
+    if (!team) return ''
+    const abbr = String(team.abbr || '').toUpperCase()
+    if (NBA_TEAM_ZH[abbr]) return NBA_TEAM_ZH[abbr]
+    return team.short || team.name || abbr
+  }
+
+  function shiftIsoDate(iso, deltaDays) {
+    const base = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : todayInTz(state.tz)
+    const [y, m, d] = base.split('-').map(Number)
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays))
+    return dt.toISOString().slice(0, 10)
+  }
+
+  function parseClientNbaScore(s) {
+    if (s == null || s === '') return null
+    const v = typeof s === 'object' ? (s.value ?? s.displayValue) : s
+    if (v == null || v === '') return null
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
+
+  function normalizeClientNbaGames(data) {
+    const games = []
+    for (const ev of data?.events || []) {
+      const c = ev?.competitions?.[0]
+      if (!c) continue
+      const st = c.status?.type || {}
+      const parseSide = (side) => {
+        if (!side) return null
+        const t = side.team || {}
+        const rec = side.records?.find((r) => r.type === 'total') || side.records?.[0]
+        return {
+          id: String(t.id || side.id || ''),
+          abbr: String(t.abbreviation || ''),
+          name: String(t.displayName || ''),
+          short: String(t.shortDisplayName || t.name || ''),
+          logo: t.logo || t.logos?.[0]?.href || '',
+          score: parseClientNbaScore(side.score),
+          win: Boolean(side.winner),
+          record: String(rec?.summary || ''),
+          linescores: (side.linescores || []).map((x) => Number(x.value ?? x.displayValue ?? 0)),
+        }
+      }
+      const home = parseSide(c.competitors?.find((x) => x.homeAway === 'home'))
+      const away = parseSide(c.competitors?.find((x) => x.homeAway === 'away'))
+      if (!home || !away) continue
+      const broadcasts = [...new Set((c.broadcasts || []).flatMap((b) => Array.isArray(b?.names) ? b.names : []).filter(Boolean))]
+      games.push({
+        id: String(ev.id || ''),
+        ko: String(ev.date || ''),
+        name: String(ev.shortName || ev.name || ''),
+        status: String(st.state || 'pre'),
+        clock: String(c.status?.displayClock || ''),
+        period: Number(c.status?.period || 0),
+        statusText: String(st.shortDetail || st.description || ''),
+        venue: String(c.venue?.fullName || ''),
+        broadcasts,
+        home,
+        away,
+      })
+    }
+    return games
+  }
+
+  function normalizeClientNbaStandings(data) {
+    const east = []
+    const west = []
+    let season = ''
+    for (const child of data?.children || []) {
+      const label = `${child?.name || ''} ${child?.abbreviation || ''}`.toLowerCase()
+      const target = /west/.test(label) ? west : (/east/.test(label) ? east : null)
+      if (!target) continue
+      if (!season && child?.standings?.seasonDisplayName) season = String(child.standings.seasonDisplayName)
+      for (const entry of child?.standings?.entries || []) {
+        const t = entry?.team || {}
+        const stats = Array.isArray(entry?.stats) ? entry.stats : []
+        const find = (name) => stats.find((s) => s.name === name || s.type === name || s.displayName === name)
+        const pctRaw = find('winPercent')?.value
+        const pct = Number.isFinite(Number(pctRaw))
+          ? Number(pctRaw).toFixed(3).replace(/^0/, '')
+          : String(find('winPercent')?.displayValue || '.000')
+        target.push({
+          seed: Number(find('playoffSeed')?.value ?? target.length + 1),
+          id: String(t.id || ''),
+          abbr: String(t.abbreviation || ''),
+          name: String(t.displayName || ''),
+          logo: t.logos?.[0]?.href || t.logo || '',
+          w: Number(find('wins')?.value ?? 0),
+          l: Number(find('losses')?.value ?? 0),
+          pct,
+          gb: String(find('gamesBehind')?.displayValue ?? '-'),
+          streak: String(find('streak')?.displayValue ?? '-'),
+          l10: String(find('Last Ten Games')?.displayValue ?? find('lastTen')?.displayValue ?? '-'),
+          diff: String(find('pointDifferential')?.displayValue ?? '0'),
+        })
+      }
+    }
+    east.sort((a, b) => a.seed - b.seed)
+    west.sort((a, b) => a.seed - b.seed)
+    return { season, east, west }
+  }
+
+  async function loadNbaScoreboard(isoDate) {
+    const targetIso = /^\d{4}-\d{2}-\d{2}$/.test(isoDate || '') ? isoDate : todayInTz(state.tz)
+    state.nba.date = targetIso
+    if (els.nbaDatePicker) els.nbaDatePicker.value = targetIso
+    state.nba.loadingGames = true
+    state.nba.gamesError = null
+    renderNbaGames()
+    const ymd = targetIso.replace(/-/g, '')
+    try {
+      let games = null
+      try {
+        const res = await fetch(`/api/nba/scoreboard?dates=${ymd}`, { cache: 'no-cache' })
+        const data = await res.json().catch(() => null)
+        if (res.ok && data?.ok && Array.isArray(data.games)) games = data.games
+      } catch { /* Worker 失败时回退直连 ESPN */ }
+      if (!games) {
+        const res2 = await fetch(`${ESPN_NBA_SITE}/scoreboard?dates=${ymd}`, { cache: 'no-cache' })
+        if (!res2.ok) throw new Error(`HTTP ${res2.status}`)
+        const raw = await res2.json()
+        games = normalizeClientNbaGames(raw)
+      }
+      state.nba.games = games
+    } catch (err) {
+      state.nba.games = []
+      state.nba.gamesError = err?.message || 'NBA 赛程加载失败'
+    } finally {
+      state.nba.loadingGames = false
+      renderNbaGames()
+    }
+  }
+
+  async function loadNbaStandings() {
+    state.nba.loadingStandings = true
+    state.nba.standingsError = null
+    renderNbaStandings()
+    try {
+      let result = null
+      try {
+        const res = await fetch('/api/nba/standings', { cache: 'no-cache' })
+        const data = await res.json().catch(() => null)
+        if (res.ok && data?.ok && (data.east?.length || data.west?.length)) {
+          result = { season: data.season || '', east: data.east || [], west: data.west || [] }
+        }
+      } catch { /* Worker 失败时回退直连 ESPN */ }
+      if (!result) {
+        const res2 = await fetch(`${ESPN_NBA_V2}/standings`, { cache: 'no-cache' })
+        if (!res2.ok) throw new Error(`HTTP ${res2.status}`)
+        const raw = await res2.json()
+        result = normalizeClientNbaStandings(raw)
+      }
+      state.nba.standings = result
+    } catch (err) {
+      state.nba.standingsError = err?.message || 'NBA 战绩榜加载失败'
+    } finally {
+      state.nba.loadingStandings = false
+      renderNbaStandings()
+    }
+  }
+
+  async function loadNbaNews() {
+    state.nba.loadingNews = true
+    state.nba.newsError = null
+    renderNbaNews()
+    try {
+      const res = await fetch('/api/news?cat=nba&page=1&limit=15', { cache: 'no-cache' })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+      state.nba.news = Array.isArray(data.items) ? data.items : []
+    } catch (err) {
+      state.nba.newsError = err?.message || 'NBA 要闻加载失败'
+    } finally {
+      state.nba.loadingNews = false
+      renderNbaNews()
+    }
+  }
+
+  function renderNbaGames() {
+    if (!els.nbaGamesList) return
+    const games = state.nba.games || []
+    const liveCount = games.filter((g) => g.status === 'in').length
+    if (els.nbaHeroStats) {
+      if (state.nba.loadingGames && !games.length) {
+        els.nbaHeroStats.textContent = '加载赛程中…'
+      } else {
+        els.nbaHeroStats.innerHTML = `<span class="nba-stat-chip${liveCount ? ' is-live' : ''}">${liveCount ? '<span class="hero-pulse-dot"></span>' : ''}直播 <strong>${liveCount}</strong></span><span class="nba-stat-sep">·</span><span class="nba-stat-chip">当日 <strong>${games.length}</strong> 场</span>`
+      }
+    }
+    if (els.nbaGamesMeta) {
+      els.nbaGamesMeta.textContent = state.nba.loadingGames
+        ? '同步中…'
+        : `${state.nba.date || ''} · ${games.length} 场比赛`
+    }
+
+    if (state.nba.loadingGames && !games.length) {
+      els.nbaGamesList.innerHTML = '<div class="nba-skel-card"></div><div class="nba-skel-card"></div><div class="nba-skel-card"></div><div class="nba-skel-card"></div>'
+      return
+    }
+    if (!games.length) {
+      if (state.nba.gamesError) {
+        els.nbaGamesList.innerHTML = `<div class="empty nba-empty-full"><div class="empty-icon">🏀</div><div class="empty-text">${esc(state.nba.gamesError)}</div><div class="empty-actions"><button type="button" class="empty-cta" id="nbaGamesRetry">重试加载</button></div></div>`
+        $('nbaGamesRetry')?.addEventListener('click', () => loadNbaScoreboard(state.nba.date))
+      } else {
+        els.nbaGamesList.innerHTML = '<div class="empty nba-empty-full"><div class="empty-icon">📅</div><div class="empty-text">这一天暂无 NBA 赛程，试试切换前一天或后一天。</div></div>'
+      }
+      return
+    }
+
+    const sorted = [...games].sort((a, b) => {
+      const ord = { in: 0, pre: 1, post: 2 }
+      const d = (ord[a.status] ?? 9) - (ord[b.status] ?? 9)
+      if (d !== 0) return d
+      return String(a.ko).localeCompare(String(b.ko))
+    })
+
+    els.nbaGamesList.innerHTML = sorted.map((g) => {
+      const isLive = g.status === 'in'
+      const isPost = g.status === 'post'
+      const showScore = (isLive || isPost) && g.home.score != null && g.away.score != null
+      const timeStr = g.ko ? fmtTime(g.ko, state.tz) : ''
+      let badgeHtml = ''
+      if (isLive) {
+        const periodLabel = g.period > 4 ? `OT${g.period - 4}` : (g.period ? `Q${g.period}` : 'LIVE')
+        badgeHtml = `<span class="nba-badge is-live"><span class="status-dot"></span>${esc(periodLabel)} ${esc(g.clock || '')}</span>`
+      } else if (isPost) {
+        badgeHtml = `<span class="nba-badge is-post">${esc(/ot/i.test(g.statusText) ? '完场(加时)' : '已完场')}</span>`
+      } else {
+        badgeHtml = `<span class="nba-badge is-pre">${esc(timeStr || '未开赛')}</span>`
+      }
+
+      const teamRow = (side, isHome) => {
+        const zh = nbaTeamZh(side)
+        const cls = isPost && side.win ? ' is-win' : (isPost && !side.win ? ' is-lose' : '')
+        const logoHtml = side.logo
+          ? `<img class="nba-team-logo" src="${esc(side.logo)}" alt="" loading="lazy" data-fallback="${esc(zh)}">`
+          : `<span class="nba-team-logo team-logo-fallback">${esc(zh.slice(0, 1))}</span>`
+        return `<div class="nba-team-row${cls}">
+          <div class="nba-team-info">
+            ${logoHtml}
+            <div class="nba-team-names">
+              <span class="nba-team-zh">${esc(zh)}${isHome ? '<span class="nba-home-tag">主</span>' : ''}</span>
+              <span class="nba-team-sub">${esc(side.abbr)}${side.record ? ` · ${esc(side.record)}` : ''}</span>
+            </div>
+          </div>
+          <span class="nba-score${isLive ? ' is-live' : ''}">${showScore ? esc(side.score) : '–'}</span>
+        </div>`
+      }
+
+      const maxQ = Math.max(g.away.linescores?.length || 0, g.home.linescores?.length || 0)
+      let linesHtml = ''
+      if (showScore && maxQ > 0) {
+        const headers = Array.from({ length: maxQ }, (_, i) => (i < 4 ? `Q${i + 1}` : `OT${i - 3}`))
+        linesHtml = `<div class="nba-linescores">
+          <div class="nba-ls-row is-head"><span></span>${headers.map((h) => `<span>${h}</span>`).join('')}</div>
+          <div class="nba-ls-row"><span>${esc(g.away.abbr)}</span>${headers.map((_, i) => `<span>${g.away.linescores?.[i] ?? '-'}</span>`).join('')}</div>
+          <div class="nba-ls-row"><span>${esc(g.home.abbr)}</span>${headers.map((_, i) => `<span>${g.home.linescores?.[i] ?? '-'}</span>`).join('')}</div>
+        </div>`
+      }
+
+      const usTv = (g.broadcasts || []).slice(0, 2).map((b) => `<span class="nba-tv-chip is-us">${esc(b)}</span>`).join('')
+      return `<article class="nba-game-card${isLive ? ' is-live' : ''}">
+        <div class="nba-game-head">
+          ${badgeHtml}
+          <span class="nba-game-venue">${esc(g.venue || '')}</span>
+        </div>
+        <div class="nba-game-body">
+          ${teamRow(g.away, false)}
+          ${teamRow(g.home, true)}
+        </div>
+        ${linesHtml}
+        <div class="nba-game-foot">
+          <div class="nba-tv-list">
+            <a class="nba-tv-chip is-tencent" href="https://sports.qq.com/nba/" target="_blank" rel="noopener noreferrer">腾讯体育</a>
+            ${usTv}
+          </div>
+        </div>
+      </article>`
+    }).join('')
+  }
+
+  function renderNbaStandings() {
+    if (!els.nbaStandingsBody) return
+    const conf = state.nba.conf === 'east' ? 'east' : 'west'
+    if (els.nbaConfTabs) {
+      els.nbaConfTabs.querySelectorAll('[data-nba-conf]').forEach((b) => {
+        const active = b.dataset.nbaConf === conf
+        b.classList.toggle('active', active)
+        b.setAttribute('aria-selected', String(active))
+      })
+    }
+    if (els.nbaStandingsSeason) {
+      els.nbaStandingsSeason.textContent = state.nba.standings.season || '常规赛'
+    }
+    const rows = state.nba.standings[conf] || []
+    if (!rows.length) {
+      const msg = state.nba.loadingStandings
+        ? '战绩榜加载中…'
+        : (state.nba.standingsError || '暂无战绩数据')
+      els.nbaStandingsBody.innerHTML = `<tr><td colspan="8" class="nba-empty-cell">${esc(msg)}</td></tr>`
+      return
+    }
+    els.nbaStandingsBody.innerHTML = rows.map((r) => {
+      const zoneCls = r.seed <= 6 ? 'zone-playoff-in' : (r.seed <= 10 ? 'zone-playin' : '')
+      const streakCls = /^W/i.test(r.streak) ? 'is-win' : (/^L/i.test(r.streak) ? 'is-loss' : '')
+      const diffVal = String(r.diff || '0')
+      const diffCls = diffVal.startsWith('+') ? 'is-pos' : (diffVal.startsWith('-') ? 'is-neg' : '')
+      const zh = nbaTeamZh(r)
+      const logoHtml = r.logo
+        ? `<img class="nba-st-logo" src="${esc(r.logo)}" alt="" loading="lazy" data-fallback="${esc(zh)}">`
+        : `<span class="nba-st-logo team-logo-fallback">${esc(zh.slice(0, 1))}</span>`
+      return `<tr class="${zoneCls}">
+        <td class="nba-st-seed">${r.seed}</td>
+        <td class="nba-st-team">${logoHtml}<span class="nba-st-name">${esc(zh)}</span><span class="nba-st-abbr">${esc(r.abbr)}</span></td>
+        <td class="nba-st-num">${r.w}-${r.l}</td>
+        <td class="nba-st-num">${esc(r.pct)}</td>
+        <td class="nba-st-num">${esc(r.gb)}</td>
+        <td class="nba-st-num nba-col-hide-sm">${esc(r.l10)}</td>
+        <td><span class="nba-streak ${streakCls}">${esc(r.streak)}</span></td>
+        <td class="nba-st-num nba-col-hide-sm ${diffCls}">${esc(diffVal)}</td>
+      </tr>`
+    }).join('')
+  }
+
+  function renderNbaNews() {
+    if (!els.nbaNewsList) return
+    const items = state.nba.news || []
+    if (!items.length) {
+      if (state.nba.loadingNews) {
+        els.nbaNewsList.innerHTML = '<div class="news-skel-mini"></div><div class="news-skel-mini"></div><div class="news-skel-mini"></div><div class="news-skel-mini"></div>'
+      } else {
+        els.nbaNewsList.innerHTML = `<div class="side-news-empty">${esc(state.nba.newsError || '暂无 NBA 要闻')}</div>`
+      }
+      return
+    }
+    const imgFreq = new Map()
+    for (const it of items.slice(0, 10)) {
+      if (it.image) imgFreq.set(it.image, (imgFreq.get(it.image) || 0) + 1)
+    }
+    const usableImg = (it) => {
+      if (!it?.image) return ''
+      if (/0bd3-48dbe38065ebb28fb781fd947196feeb/.test(it.image)) return ''
+      if ((imgFreq.get(it.image) || 0) >= 3) return ''
+      return it.image
+    }
+    const visible = items.slice(0, 10)
+    const [lead, ...rest] = visible
+    const leadDate = formatNewsDate(lead, true)
+    const leadImg = usableImg(lead)
+    const leadHtml = leadImg
+      ? `<button type="button" class="side-news-lead" data-news-id="${esc(lead.id)}">
+          <img src="${esc(leadImg)}" alt="" loading="lazy" data-news-img="1">
+          <div class="side-news-scrim">
+            <div class="side-news-lead-title">${esc(lead.title)}</div>
+            <div class="side-news-lead-meta">NBA · ${esc(leadDate || '新浪体育')}</div>
+          </div>
+        </button>`
+      : `<button type="button" class="nba-news-lead-card" data-news-id="${esc(lead.id)}">
+          <span class="nba-news-kicker">🔥 热点头条</span>
+          <div class="nba-news-lead-title">${esc(lead.title)}</div>
+          <div class="nba-news-lead-meta">${esc(lead.source || '新浪体育 · NBA')}${leadDate ? ` · ${esc(leadDate)}` : ''}</div>
+        </button>`
+    const restHtml = rest.map((it, i) => {
+      const dt = formatNewsDate(it, true)
+      const img = usableImg(it)
+      return `<button type="button" class="side-news-row nba-news-row" data-news-id="${esc(it.id)}">
+        ${!img ? `<span class="nba-news-idx${i < 2 ? ' is-hot' : ''}">${String(i + 2).padStart(2, '0')}</span>` : ''}
+        <div class="side-news-row-body">
+          <div class="side-news-row-title">${esc(it.title)}</div>
+          <div class="side-news-row-meta">${esc(dt || '新浪体育')}</div>
+        </div>
+        ${img ? `<img class="side-news-row-thumb" src="${esc(img)}" alt="" loading="lazy" data-news-img="1">` : ''}
+      </button>`
+    }).join('')
+    els.nbaNewsList.innerHTML = leadHtml + restHtml
+  }
+
+  function renderNbaView() {
+    renderNbaGames()
+    renderNbaStandings()
+    renderNbaNews()
   }
 
   const FIFA_ZH_SPECIAL = { ESP: '西班牙', ARG: '阿根廷', FRA: '法国', ENG: '英格兰', POR: '葡萄牙', BRA: '巴西', MAR: '摩洛哥', BEL: '比利时', NED: '荷兰', COL: '哥伦比亚', GER: '德国', SUI: '瑞士', MEX: '墨西哥', ITA: '意大利', CRO: '克罗地亚', USA: '美国', JPN: '日本', SEN: '塞内加尔', NOR: '挪威', URU: '乌拉圭', DEN: '丹麦', AUT: '奥地利', IRN: '伊朗', ECU: '厄瓜多尔', CAN: '加拿大', EGY: '埃及', AUS: '澳大利亚', CIV: '科特迪瓦', NGA: '尼日利亚', KOR: '韩国', PAR: '巴拉圭', ALG: '阿尔及利亚', TUR: '土耳其', SWE: '瑞典', RUS: '俄罗斯', UKR: '乌克兰', HUN: '匈牙利', POL: '波兰', COD: '刚果民主共和国', GRE: '希腊', WAL: '威尔士', CMR: '喀麦隆', MLI: '马里', SCO: '苏格兰', PAN: '巴拿马', SRB: '塞尔维亚', SVK: '斯洛伐克', RSA: '南非', SVN: '斯洛文尼亚', VEN: '委内瑞拉', CHI: '智利', PER: '秘鲁', CZE: '捷克', KSA: '沙特阿拉伯', CRC: '哥斯达黎加', IRL: '爱尔兰', BIH: '波斯尼亚和黑塞哥维那', ROU: '罗马尼亚', BFA: '布基纳法索', UZB: '乌兹别克斯坦', QAT: '卡塔尔', IRQ: '伊拉克', NIR: '北爱尔兰', TUN: '突尼斯', ALB: '阿尔巴尼亚', UAE: '阿联酋', JAM: '牙买加', HON: '洪都拉斯', GHA: '加纳', ISL: '冰岛', CPV: '佛得角', JOR: '约旦', MKD: '北马其顿', GEO: '格鲁吉亚', FIN: '芬兰', ISR: '以色列', MNE: '黑山', KOS: '科索沃', BOL: '玻利维亚', GUI: '几内亚', CUW: '库拉索', OMA: '阿曼', ANG: '安哥拉', NZL: '新西兰', BEN: '贝宁', HAI: '海地', GAB: '加蓬', SYR: '叙利亚', UGA: '乌干达', THA: '泰国', ZAM: '赞比亚', PLE: '巴勒斯坦', BUL: '保加利亚', BLR: '白俄罗斯', CHN: '中国', BHR: '巴林', GUA: '危地马拉', MOZ: '莫桑比克', VIE: '越南', TJK: '塔吉克斯坦', SLV: '萨尔瓦多', KGZ: '吉尔吉斯斯坦', LUX: '卢森堡', TRI: '特立尼达和多巴哥', COM: '科摩罗', LBY: '利比亚', GAM: '冈比亚', EQG: '赤道几内亚', MAD: '马达加斯加', ARM: '亚美尼亚', LBN: '黎巴嫩', TAN: '坦桑尼亚', TOG: '多哥', NIG: '尼日尔', KEN: '肯尼亚', IDN: '印度尼西亚', EST: '爱沙尼亚', MTN: '毛里塔尼亚', KAZ: '哈萨克斯坦', GNB: '几内亚比绍', PRK: '朝鲜', SDN: '苏丹', FRO: '法罗群岛', AZE: '阿塞拜疆', RWA: '卢旺达', ZIM: '津巴布韦', CYP: '塞浦路斯', SUR: '苏里南', NAM: '纳米比亚', MWI: '马拉维', SLE: '塞拉利昂', NCA: '尼加拉瓜', MAS: '马来西亚', KUW: '科威特', PHI: '菲律宾', DOM: '多米尼加', CGO: '刚果共和国', BDI: '布隆迪', BOT: '博茨瓦纳', GUY: '圭亚那', IND: '印度', TKM: '土库曼斯坦', LBR: '利比里亚', ETH: '埃塞俄比亚', LVA: '拉脱维亚', LTU: '立陶宛', LES: '莱索托', YEM: '也门', SGP: '新加坡', CTA: '中非共和国', SOL: '所罗门群岛', HKG: '中国香港', FIJ: '斐济', SKN: '圣基茨和尼维斯', PUR: '波多黎各', NCL: '新喀里多尼亚', MDA: '摩尔多瓦', TAH: '塔希提', MYA: '缅甸', VAN: '瓦努阿图', MLT: '马耳他', CUB: '古巴', LCA: '圣卢西亚', ATG: '安提瓜和巴布达', VIN: '圣文森特和格林纳丁斯', SWZ: '埃斯瓦蒂尼', PNG: '巴布亚新几内亚', GRN: '格林纳达', AFG: '阿富汗', SSD: '南苏丹', BER: '百慕大', MDV: '马尔代夫', AND: '安道尔', BRB: '巴巴多斯', MSR: '蒙特塞拉特', CAM: '柬埔寨', TPE: '中华台北', NEP: '尼泊尔', MRI: '毛里求斯', CHA: '乍得', BLZ: '伯利兹', BAN: '孟加拉国', ARU: '阿鲁巴', DMA: '多米尼克', SRI: '斯里兰卡', LAO: '老挝', COK: '库克群岛', SAM: '萨摩亚', MNG: '蒙古', ASA: '美属萨摩亚', BHU: '不丹', MAC: '中国澳门', STP: '圣多美和普林西比', DJI: '吉布提', BRU: '文莱', PAK: '巴基斯坦', TGA: '汤加', SOM: '索马里', GIB: '直布罗陀', CAY: '开曼群岛', TLS: '东帝汶', GUM: '关岛', TCA: '特克斯和凯科斯群岛', SEY: '塞舌尔', VIR: '美属维尔京群岛', LIE: '列支敦士登', BAH: '巴哈马', VGB: '英属维尔京群岛', AIA: '安圭拉', SMR: '圣马力诺' }
@@ -4074,7 +4522,9 @@
   }
 
   async function openNewsArticleById(id) {
-    const item = state.news.items.find((x) => x.id === id) || (state.news.transferItems || []).find((x) => x.id === id)
+    const item = state.news.items.find((x) => x.id === id)
+      || (state.news.transferItems || []).find((x) => x.id === id)
+      || (state.nba.news || []).find((x) => x.id === id)
     if (!item || !els.newsModal || !els.newsOverlay) return
     els.newsModalSource.textContent = item.source || '新浪体育'
     els.newsModalDate.textContent = formatNewsDate(item, false)
@@ -4310,7 +4760,7 @@
       if (!btn) return
       closeTopMore()
       const target = btn.dataset.jump
-      if (target === 'news' || target === 'transfer' || target === 'fifa') {
+      if (target === 'news' || target === 'transfer' || target === 'fifa' || target === 'nba') {
         setActivePage(target)
         return
       }
@@ -4378,6 +4828,38 @@
     })
     els.newsModalClose?.addEventListener('click', closeNewsModal)
     els.newsOverlay?.addEventListener('click', closeNewsModal)
+
+    // 移动端首页快捷频道条
+    els.mobileSportBar?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-sport-nav]')
+      if (!btn) return
+      const target = btn.dataset.sportNav
+      setActivePage(target === 'home' ? 'home' : target)
+    })
+
+    // NBA 频道交互
+    els.nbaPrevDay?.addEventListener('click', () => loadNbaScoreboard(shiftIsoDate(state.nba.date, -1)))
+    els.nbaNextDay?.addEventListener('click', () => loadNbaScoreboard(shiftIsoDate(state.nba.date, 1)))
+    els.nbaTodayBtn?.addEventListener('click', () => loadNbaScoreboard(todayInTz(state.tz)))
+    els.nbaDatePicker?.addEventListener('change', (e) => {
+      if (e.target.value) loadNbaScoreboard(e.target.value)
+    })
+    els.nbaRefreshBtn?.addEventListener('click', () => {
+      loadNbaScoreboard(state.nba.date)
+      loadNbaStandings()
+      loadNbaNews()
+    })
+    els.nbaConfTabs?.addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-nba-conf]')
+      if (!tab || tab.dataset.nbaConf === state.nba.conf) return
+      state.nba.conf = tab.dataset.nbaConf
+      renderNbaStandings()
+    })
+    els.nbaNewsRefresh?.addEventListener('click', () => loadNbaNews())
+    els.nbaNewsList?.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-news-id]')
+      if (card) openNewsArticleById(card.dataset.newsId)
+    })
 
     // 视图切换 & 状态筛选
     els.viewMode.addEventListener('click', (e) => {
@@ -4601,6 +5083,7 @@
       renderTabs()
       renderFixtures()
       if (state.drawer.open && state.drawer.tab === 'schedule') renderDrawerContent()
+      if (state.page === 'nba') renderNbaGames()
       updateBadge()
     })
     els.refreshBtn.addEventListener('click', () => tryLiveRefresh(true))
@@ -4917,7 +5400,7 @@
     renderTabs()
     renderAll()
     syncDockUI(['news', 'transfer', 'fifa'].includes(state.page) ? 'news' : (state.league === 'fav' ? 'fav' : 'fixtures'), true)
-    if (['news', 'transfer', 'fifa'].includes(state.page)) {
+    if (SUBPAGES.includes(state.page)) {
       setActivePage(state.page, { scrollTop: false })
     } else {
       document.body.dataset.page = 'home'

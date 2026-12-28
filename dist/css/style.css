@@ -4617,3 +4617,829 @@ html[data-theme="dark"] .league-pill {
   .fifa-form-dot { width: 17px; height: 17px; font-size: 10px; }
   .fifa-flag { width: 24px; height: 16px; }
 }
+
+/* ==================================================================
+   多彩体育演播室视觉升级 + NBA 篮球频道
+   （保持高对比度与 Light/Dark 双主题一致，并严格保护 1280/1440px 单行顶栏）
+   ================================================================== */
+
+/* ---- 1. 多彩柔和环境底纹画布 ---- */
+body {
+  background-color: var(--page);
+  background-image:
+    radial-gradient(620px 420px at 8% 0%, rgba(59, 130, 246, 0.10), transparent 68%),
+    radial-gradient(560px 380px at 92% 4%, rgba(124, 58, 237, 0.08), transparent 66%),
+    radial-gradient(520px 380px at 88% 58%, rgba(249, 115, 22, 0.07), transparent 68%),
+    radial-gradient(480px 360px at 14% 72%, rgba(16, 185, 129, 0.07), transparent 66%);
+  background-attachment: fixed;
+}
+html[data-theme="dark"] body {
+  background-image:
+    radial-gradient(620px 420px at 8% 0%, rgba(59, 130, 246, 0.14), transparent 68%),
+    radial-gradient(560px 380px at 92% 4%, rgba(139, 92, 246, 0.12), transparent 66%),
+    radial-gradient(520px 380px at 88% 58%, rgba(234, 88, 12, 0.09), transparent 68%),
+    radial-gradient(480px 360px at 14% 72%, rgba(16, 185, 129, 0.08), transparent 66%);
+}
+
+/* ---- 2. 顶栏彩色发丝顶条 + 渐变品牌徽章 + NBA 频道橙色点缀 ---- */
+.topbar {
+  border-top: 3px solid transparent;
+  background-image:
+    linear-gradient(var(--card), var(--card)),
+    linear-gradient(90deg, #2563eb 0%, #7c3aed 26%, #e11d48 52%, #f97316 76%, #10b981 100%);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+.brand-icon {
+  background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%) !important;
+  color: #ffffff;
+  box-shadow: 0 3px 10px -2px rgba(37, 99, 235, 0.45);
+}
+.top-chn-nba {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.chn-nba-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fb923c, #ea580c);
+  box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.18);
+  flex: none;
+}
+.top-chn-nba:hover { color: #ea580c; }
+.top-chn-nba.active { color: #ea580c !important; }
+.top-chn-nba.active::after {
+  background: linear-gradient(90deg, #f97316, #ea580c) !important;
+}
+html[data-theme="dark"] .top-chn-nba:hover,
+html[data-theme="dark"] .top-chn-nba.active { color: #fb923c !important; }
+
+/* 1280px–1440px 加入 NBA 后收紧间距，确保严格单行、右侧零裁剪 */
+@media (min-width: 761px) {
+  .topbar-inner { gap: 8px; }
+  .top-channels { gap: 4px; margin-left: 12px; }
+  .top-chn { padding: 0 7px; font-size: var(--fs-14); }
+  .global-search { flex: 1 1 130px; max-width: 190px; min-width: 108px; }
+}
+@media (min-width: 1400px) {
+  .top-channels { gap: 10px; margin-left: 18px; }
+  .top-chn { padding: 0 9px; font-size: var(--fs-15); }
+  .global-search { max-width: 210px; }
+}
+@media (max-width: 1380px) and (min-width: 761px) {
+  .topbar-inner { gap: 6px; }
+  .top-channels { gap: 2px; margin-left: 8px; }
+  .top-chn { padding: 0 6px; font-size: var(--fs-13); }
+  .global-search { max-width: 158px; min-width: 96px; }
+  .tz-select { font-size: 11px; padding: 0 4px; max-width: 84px; }
+  .login-btn { padding: 0 9px; }
+}
+
+/* ---- 3. 移动端首页彩色快捷频道条 ---- */
+.mobile-sport-bar { display: none; }
+@media (max-width: 760px) {
+  .mobile-sport-bar {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 2px 0 4px;
+    margin-bottom: 4px;
+  }
+  .mobile-sport-bar::-webkit-scrollbar { display: none; }
+  .sport-pill {
+    flex: none;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink-2);
+    border-radius: var(--r-full);
+    padding: 7px 13px;
+    font-size: var(--fs-12);
+    font-weight: var(--fw-semibold);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    box-shadow: var(--sh-1);
+    transition: transform var(--dur-1) var(--ease-out), background var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out);
+  }
+  .sport-pill:active { transform: scale(0.96); }
+  .sport-pill.is-soccer.active {
+    background: linear-gradient(135deg, #2563eb, #4f46e5);
+    border-color: transparent;
+    color: #ffffff;
+    box-shadow: 0 4px 12px -4px rgba(37, 99, 235, 0.55);
+  }
+  .sport-pill.is-nba {
+    border-color: rgba(234, 88, 12, 0.35);
+    color: #c2410c;
+    background: linear-gradient(135deg, rgba(255, 247, 237, 0.95), rgba(254, 235, 200, 0.72));
+  }
+  .sport-pill.is-nba.active {
+    background: linear-gradient(135deg, #ea580c, #c2410c);
+    border-color: transparent;
+    color: #ffffff;
+  }
+  html[data-theme="dark"] .sport-pill.is-nba {
+    background: rgba(234, 88, 12, 0.16);
+    border-color: rgba(251, 146, 60, 0.35);
+    color: #fdba74;
+  }
+  .sport-pill.is-news {
+    border-color: rgba(124, 58, 237, 0.28);
+    color: #6d28d9;
+  }
+  html[data-theme="dark"] .sport-pill.is-news {
+    background: rgba(124, 58, 237, 0.14);
+    border-color: rgba(167, 139, 250, 0.3);
+    color: #c4b5fd;
+  }
+  .sport-pill.is-fifa {
+    border-color: rgba(16, 185, 129, 0.28);
+    color: #047857;
+  }
+  html[data-theme="dark"] .sport-pill.is-fifa {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(52, 211, 153, 0.3);
+    color: #6ee7b7;
+  }
+}
+
+/* ---- 4. Hero 轮播：按联赛动态多彩主题渐变 ---- */
+.hero-card.hero-carousel {
+  background: linear-gradient(135deg, #0f1f4b 0%, #1e40af 50%, #4f46e5 100%);
+  border-color: rgba(165, 180, 252, 0.28);
+  transition: background var(--dur-3) var(--ease-out);
+}
+.hero-card.hero-carousel[data-hero-league="eng.1"] {
+  background: linear-gradient(135deg, #210b3a 0%, #5b21b6 48%, #7c3aed 100%);
+}
+.hero-card.hero-carousel[data-hero-league="esp.1"] {
+  background: linear-gradient(135deg, #1b1636 0%, #9f1239 52%, #e11d48 100%);
+}
+.hero-card.hero-carousel[data-hero-league="ita.1"] {
+  background: linear-gradient(135deg, #08203c 0%, #0369a1 52%, #0284c7 100%);
+}
+.hero-card.hero-carousel[data-hero-league="ger.1"] {
+  background: linear-gradient(135deg, #1f1419 0%, #881337 52%, #dc2626 100%);
+}
+.hero-card.hero-carousel[data-hero-league="fra.1"] {
+  background: linear-gradient(135deg, #092431 0%, #0f766e 50%, #1d4ed8 100%);
+}
+.hero-card.hero-carousel[data-hero-league="uefa.champions"] {
+  background: linear-gradient(135deg, #0c1445 0%, #312e81 48%, #4f46e5 100%);
+}
+.hero-card.hero-carousel[data-hero-league="uefa.europa"] {
+  background: linear-gradient(135deg, #1c1917 0%, #9a3412 52%, #ea580c 100%);
+}
+.hero-card.hero-carousel .hero-bg {
+  background:
+    radial-gradient(60% 90% at 15% 0%, rgba(255, 255, 255, 0.20), transparent 62%),
+    radial-gradient(56% 85% at 88% 12%, rgba(251, 191, 36, 0.16), transparent 62%),
+    radial-gradient(45% 55% at 50% 100%, rgba(255, 255, 255, 0.10), transparent 70%);
+}
+
+/* ---- 5. 面板标题彩色竖条标识 ---- */
+.panel-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.panel-head h2::before {
+  content: "";
+  width: 3.5px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--head-accent, linear-gradient(180deg, #2563eb, #7c3aed));
+  flex: none;
+}
+.src-panel       { --head-accent: linear-gradient(180deg, #6366f1, #8b5cf6); }
+.key-panel       { --head-accent: linear-gradient(180deg, #f43f5e, #fb923c); }
+.sel-panel       { --head-accent: linear-gradient(180deg, #0ea5e9, #2563eb); }
+.fixtures-panel  { --head-accent: linear-gradient(180deg, #2563eb, #7c3aed); }
+.standings-panel { --head-accent: linear-gradient(180deg, #10b981, #0ea5e9); }
+.kpi-panel       { --head-accent: linear-gradient(180deg, #e11d48, #f97316); }
+.side-news-panel { --head-accent: linear-gradient(180deg, #8b5cf6, #ec4899); }
+.watch-panel     { --head-accent: linear-gradient(180deg, #f59e0b, #ea580c); }
+.teams-panel     { --head-accent: linear-gradient(180deg, #06b6d4, #2563eb); }
+.nba-games-panel     { --head-accent: linear-gradient(180deg, #f97316, #ea580c); }
+.nba-standings-panel { --head-accent: linear-gradient(180deg, #7c3aed, #2563eb); }
+.nba-news-panel      { --head-accent: linear-gradient(180deg, #ec4899, #f97316); }
+.nba-watch-panel     { --head-accent: linear-gradient(180deg, #0ea5e9, #6366f1); }
+
+/* ---- 6. 联赛侧边栏多彩激活态 ---- */
+.league-tab {
+  position: relative;
+  border-left: 3px solid transparent;
+  transition: background var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
+}
+.tab-dot {
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tab-color, #2563eb) 20%, transparent);
+}
+.league-tab:hover {
+  background: color-mix(in srgb, var(--tab-color, #2563eb) 9%, var(--card));
+}
+.league-tab.active {
+  background: color-mix(in srgb, var(--tab-color, #2563eb) 14%, var(--card));
+  color: color-mix(in srgb, var(--tab-color, #2563eb) 90%, var(--ink));
+  border-left-color: var(--tab-color, #2563eb);
+  font-weight: var(--fw-bold);
+}
+.league-tab.active .tab-count {
+  color: color-mix(in srgb, var(--tab-color, #2563eb) 85%, var(--ink));
+  font-weight: var(--fw-bold);
+}
+html[data-theme="dark"] .league-tab.active {
+  background: color-mix(in srgb, var(--tab-color, #60a5fa) 22%, var(--card));
+  color: color-mix(in srgb, var(--tab-color, #93c5fd) 75%, #ffffff);
+}
+
+/* ---- 7. 赛程卡：常显彩色联赛条 + 鲜明标签与平台胶囊 ---- */
+.match::before {
+  width: 3px;
+  opacity: 0.78;
+}
+.match:hover {
+  background: color-mix(in srgb, var(--match-accent, var(--brand)) 5%, var(--card));
+}
+.match:hover::before { opacity: 1; }
+.league-pill {
+  border: 1px solid color-mix(in srgb, var(--match-accent, var(--ink-3)) 22%, transparent);
+  background: color-mix(in srgb, var(--match-accent, var(--ink-3)) 11%, var(--card));
+}
+.platform-chip.migu {
+  background: rgba(79, 70, 229, 0.10);
+  color: #4338ca;
+  border: 1px solid rgba(79, 70, 229, 0.18);
+}
+.platform-chip.iqiyi {
+  background: rgba(22, 163, 74, 0.10);
+  color: #15803d;
+  border: 1px solid rgba(22, 163, 74, 0.20);
+}
+.platform-chip.tw {
+  background: rgba(2, 132, 199, 0.10);
+  color: #0369a1;
+  border: 1px solid rgba(2, 132, 199, 0.20);
+}
+html[data-theme="dark"] .platform-chip.migu {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(129, 140, 248, 0.30);
+  color: #c7d2fe;
+}
+html[data-theme="dark"] .platform-chip.iqiyi {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(74, 222, 128, 0.28);
+  color: #bbf7d0;
+}
+html[data-theme="dark"] .platform-chip.tw {
+  background: rgba(14, 165, 233, 0.18);
+  border-color: rgba(56, 189, 248, 0.30);
+  color: #bae6fd;
+}
+
+/* ---- 8. 彩色 KPI 小卡 ---- */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 12px;
+}
+.kpi-cell {
+  border: 0 !important;
+  border-radius: 10px;
+  padding: 10px 6px;
+  position: relative;
+  overflow: hidden;
+  text-align: center;
+}
+.kpi-cell::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 3px;
+}
+.kpi-cell:nth-child(1) { background: rgba(244, 63, 94, 0.08); }
+.kpi-cell:nth-child(1)::before { background: linear-gradient(90deg, #f43f5e, #fb7185); }
+.kpi-cell:nth-child(1) .kpi-val { color: #e11d48; }
+.kpi-cell:nth-child(2) { background: rgba(99, 102, 241, 0.09); }
+.kpi-cell:nth-child(2)::before { background: linear-gradient(90deg, #4f46e5, #8b5cf6); }
+.kpi-cell:nth-child(2) .kpi-val { color: #4f46e5; }
+.kpi-cell:nth-child(3) { background: rgba(16, 185, 129, 0.09); }
+.kpi-cell:nth-child(3)::before { background: linear-gradient(90deg, #059669, #10b981); }
+.kpi-cell:nth-child(3) .kpi-val { color: #059669; }
+html[data-theme="dark"] .kpi-cell:nth-child(1) { background: rgba(244, 63, 94, 0.16); }
+html[data-theme="dark"] .kpi-cell:nth-child(1) .kpi-val { color: #fb7185; }
+html[data-theme="dark"] .kpi-cell:nth-child(2) { background: rgba(99, 102, 241, 0.18); }
+html[data-theme="dark"] .kpi-cell:nth-child(2) .kpi-val { color: #a5b4fc; }
+html[data-theme="dark"] .kpi-cell:nth-child(3) { background: rgba(16, 185, 129, 0.16); }
+html[data-theme="dark"] .kpi-cell:nth-child(3) .kpi-val { color: #6ee7b7; }
+
+/* ---- 9. 日期选中与筛选胶囊渐变高亮 ---- */
+.md-chip.active {
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 4px 12px -4px rgba(37, 99, 235, 0.5);
+}
+.filter-pill.active {
+  background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+  border-color: transparent;
+  color: #ffffff;
+}
+.side-more-btn {
+  color: #7c3aed;
+  font-weight: var(--fw-semibold);
+}
+html[data-theme="dark"] .side-more-btn { color: #c4b5fd; }
+.panel:hover {
+  border-color: color-mix(in srgb, var(--brand) 22%, var(--line));
+}
+
+/* ---- 10. NBA 篮球频道 ---- */
+.nba-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-4);
+  padding: 20px 22px 18px;
+  background: linear-gradient(135deg, #1e1b4b 0%, #6d28d9 34%, #c2410c 78%, #ea580c 100%);
+  color: #ffffff;
+  box-shadow: 0 12px 30px -18px rgba(194, 65, 12, 0.65);
+  margin-bottom: var(--sp-4);
+}
+.nba-hero-arc {
+  position: absolute;
+  right: -70px;
+  top: -70px;
+  width: 280px;
+  height: 280px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 0 44px rgba(255, 255, 255, 0.04);
+  pointer-events: none;
+}
+.nba-hero-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.nba-hero-kicker {
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.08em;
+  color: #fed7aa;
+  margin-bottom: 4px;
+}
+.nba-hero-title-wrap h1 {
+  margin: 0;
+  font-size: var(--fs-24);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.01em;
+  color: #ffffff;
+}
+.nba-hero-sub {
+  margin: 5px 0 0;
+  font-size: var(--fs-13);
+  color: rgba(255, 255, 255, 0.84);
+}
+.nba-hero-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.nba-hero-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: var(--r-full);
+  background: rgba(15, 23, 42, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: var(--fs-12);
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.nba-stat-chip { display: inline-flex; align-items: center; gap: 4px; }
+.nba-stat-chip.is-live { color: #fecdd3; }
+.nba-stat-sep { opacity: 0.45; }
+.nba-subpage-tabs { background: rgba(15, 23, 42, 0.28); }
+.nba-subpage-tabs .subpage-tab { color: rgba(255, 255, 255, 0.82); }
+.nba-subpage-tabs .subpage-tab.active { background: #ffffff; color: #c2410c; }
+
+.nba-hero-controls {
+  position: relative;
+  z-index: 1;
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nba-date-btns, .nba-date-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nba-ctrl-btn {
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
+}
+.nba-ctrl-btn:hover { background: rgba(255, 255, 255, 0.26); }
+.nba-ctrl-btn:active { transform: scale(0.97); }
+.nba-ctrl-btn.is-today {
+  background: #ffffff;
+  color: #c2410c;
+  border-color: #ffffff;
+}
+.nba-date-picker {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(15, 23, 42, 0.28);
+  color: #ffffff;
+  font-size: var(--fs-12);
+  color-scheme: dark;
+}
+
+.nba-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 336px;
+  gap: var(--sp-4);
+  align-items: start;
+}
+.nba-main, .nba-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.nba-rail { position: sticky; top: calc(var(--topbar-real-h) + 14px); }
+
+.nba-games-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px var(--card-pad-x) 16px;
+}
+.nba-empty-full { grid-column: 1 / -1; }
+.nba-skel-card {
+  height: 158px;
+  border-radius: var(--r-3);
+  background: var(--surface-2);
+  animation: skel-shimmer 1.4s ease-in-out infinite;
+}
+.nba-game-card {
+  border: 1px solid var(--line);
+  border-top: 3px solid #ea580c;
+  border-radius: var(--r-3);
+  padding: 12px 13px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out);
+}
+.nba-game-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--sh-2);
+  border-color: rgba(234, 88, 12, 0.45);
+}
+.nba-game-card.is-live {
+  border-top-color: var(--live);
+  background: color-mix(in srgb, var(--live) 3%, var(--card));
+}
+.nba-game-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nba-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-10);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.nba-badge.is-live { background: var(--live-soft); color: var(--live-text); }
+.nba-badge.is-post { background: var(--surface-2); color: var(--ink-3); }
+.nba-badge.is-pre  { background: rgba(234, 88, 12, 0.11); color: #c2410c; }
+html[data-theme="dark"] .nba-badge.is-pre { background: rgba(251, 146, 60, 0.18); color: #fdba74; }
+.nba-game-venue {
+  font-size: var(--fs-10);
+  color: var(--ink-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nba-game-body { display: flex; flex-direction: column; gap: 8px; }
+.nba-team-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nba-team-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.nba-team-logo {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex: none;
+}
+.nba-team-names { display: flex; flex-direction: column; min-width: 0; }
+.nba-team-zh {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.nba-home-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink-4);
+  font-weight: var(--fw-medium);
+}
+.nba-team-sub {
+  font-size: var(--fs-10);
+  color: var(--ink-4);
+  font-variant-numeric: tabular-nums;
+}
+.nba-score {
+  font-size: var(--fs-20);
+  font-weight: var(--fw-bold);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+}
+.nba-score.is-live { color: var(--live-text); }
+.nba-team-row.is-win .nba-team-zh,
+.nba-team-row.is-win .nba-score { color: var(--ink); font-weight: var(--fw-bold); }
+.nba-team-row.is-lose .nba-team-zh,
+.nba-team-row.is-lose .nba-score { color: var(--ink-4); }
+
+.nba-linescores {
+  border-top: 1px dashed var(--line);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.nba-ls-row {
+  display: grid;
+  grid-template-columns: 42px repeat(auto-fit, minmax(22px, 1fr));
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-2);
+  text-align: center;
+}
+.nba-ls-row > span:first-child { text-align: left; font-weight: var(--fw-semibold); color: var(--ink-3); }
+.nba-ls-row.is-head { color: var(--ink-4); font-weight: var(--fw-medium); }
+.nba-game-foot {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 8px;
+}
+.nba-tv-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.nba-tv-chip {
+  font-size: var(--fs-10);
+  font-weight: var(--fw-semibold);
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  text-decoration: none;
+}
+.nba-tv-chip.is-tencent {
+  background: rgba(37, 99, 235, 0.11);
+  color: #1d4ed8;
+  border: 1px solid rgba(37, 99, 235, 0.22);
+}
+.nba-tv-chip.is-tencent:hover { background: #2563eb; color: #ffffff; text-decoration: none; }
+.nba-tv-chip.is-us { background: var(--surface-2); color: var(--ink-3); }
+html[data-theme="dark"] .nba-tv-chip.is-tencent {
+  background: rgba(59, 130, 246, 0.20);
+  border-color: rgba(96, 165, 250, 0.32);
+  color: #93c5fd;
+}
+
+/* NBA 战绩榜 */
+.nba-conf-tabs {
+  display: inline-flex;
+  background: var(--surface-2);
+  border-radius: var(--r-full);
+  padding: 3px;
+  gap: 2px;
+}
+.nba-conf-tab {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+.nba-conf-tab.active {
+  background: linear-gradient(135deg, #ea580c, #c2410c);
+  color: #ffffff;
+  font-weight: var(--fw-semibold);
+}
+.nba-standings-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+.nba-standings-table th,
+.nba-standings-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  text-align: center;
+  white-space: nowrap;
+}
+.nba-standings-table th {
+  font-size: var(--fs-12);
+  color: var(--ink-4);
+  font-weight: var(--fw-medium);
+}
+.nba-standings-table th:nth-child(2),
+.nba-standings-table td:nth-child(2) { text-align: left; }
+.nba-standings-table tbody tr {
+  position: relative;
+  border-left: 3px solid transparent;
+  transition: background var(--dur-1) var(--ease-out);
+}
+.nba-standings-table tbody tr:hover { background: var(--surface-2); }
+.nba-standings-table tbody tr.zone-playoff-in { border-left-color: #10b981; }
+.nba-standings-table tbody tr.zone-playin { border-left-color: #f59e0b; }
+.nba-st-seed { font-weight: var(--fw-bold); color: var(--ink-3); font-variant-numeric: tabular-nums; width: 34px; }
+.nba-st-team { display: flex; align-items: center; gap: 8px; }
+.nba-st-logo { width: 22px; height: 22px; object-fit: contain; flex: none; }
+.nba-st-name { font-weight: var(--fw-semibold); color: var(--ink); }
+.nba-st-abbr { font-size: var(--fs-10); color: var(--ink-4); }
+.nba-st-num { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.nba-st-num.is-pos { color: #059669; font-weight: var(--fw-semibold); }
+.nba-st-num.is-neg { color: var(--live-text); font-weight: var(--fw-semibold); }
+.nba-streak {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-10);
+  font-weight: var(--fw-bold);
+  background: var(--surface-2);
+  color: var(--ink-3);
+}
+.nba-streak.is-win { background: rgba(16, 185, 129, 0.14); color: #047857; }
+.nba-streak.is-loss { background: var(--live-soft); color: var(--live-text); }
+html[data-theme="dark"] .nba-streak.is-win { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+html[data-theme="dark"] .nba-st-num.is-pos { color: #6ee7b7; }
+.nba-empty-cell { padding: 24px !important; color: var(--ink-4); text-align: center; }
+.nba-standings-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 10px var(--card-pad-x);
+  font-size: var(--fs-12);
+  color: var(--ink-3);
+}
+.nba-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.nba-swatch.is-playoff { background: #10b981; }
+.nba-swatch.is-playin { background: #f59e0b; }
+
+/* NBA 右侧要闻与观赛指南 */
+.nba-news-list {
+  padding: 12px var(--card-pad-x) 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nba-news-lead-card {
+  width: 100%;
+  border: 0;
+  border-radius: var(--r-3);
+  padding: 14px 14px 13px;
+  text-align: left;
+  cursor: pointer;
+  color: #ffffff;
+  background: linear-gradient(135deg, #4f46e5 0%, #9333ea 45%, #ea580c 100%);
+  box-shadow: 0 6px 18px -10px rgba(234, 88, 12, 0.55);
+  transition: transform var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.nba-news-lead-card:hover { transform: translateY(-1px); box-shadow: 0 10px 22px -10px rgba(234, 88, 12, 0.65); }
+.nba-news-kicker {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: var(--fw-bold);
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.2);
+  margin-bottom: 7px;
+}
+.nba-news-lead-title {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  line-height: 1.42;
+  color: #ffffff;
+}
+.nba-news-lead-meta {
+  font-size: var(--fs-10);
+  color: rgba(255, 255, 255, 0.82);
+  margin-top: 6px;
+}
+.nba-news-row { align-items: flex-start; gap: 10px; }
+.nba-news-idx {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: var(--fw-bold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.nba-news-idx.is-hot {
+  background: linear-gradient(135deg, #f97316, #e11d48);
+  color: #ffffff;
+}
+.nba-watch-list {
+  padding: 12px var(--card-pad-x) 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.nba-watch-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line);
+  background: var(--card);
+  text-decoration: none;
+  color: inherit;
+  transition: transform var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out);
+}
+.nba-watch-card:hover { transform: translateY(-1px); box-shadow: var(--sh-1); text-decoration: none; }
+.nba-watch-card.is-tencent { border-left: 3px solid #2563eb; }
+.nba-watch-card.is-migu    { border-left: 3px solid #7c3aed; }
+.nba-watch-card.is-cctv    { border-left: 3px solid #e11d48; }
+.nba-watch-card.is-lp      { border-left: 3px solid #ea580c; }
+.nba-watch-ico { font-size: 20px; flex: none; }
+.nba-watch-body { flex: 1; min-width: 0; }
+.nba-watch-name { font-size: var(--fs-13); font-weight: var(--fw-bold); color: var(--ink); display: flex; align-items: center; gap: 6px; }
+.nba-watch-tag { font-size: 10px; padding: 1px 6px; border-radius: var(--r-full); background: var(--surface-2); color: var(--ink-3); font-weight: var(--fw-medium); }
+.nba-watch-desc { font-size: var(--fs-12); color: var(--ink-3); margin-top: 2px; line-height: 1.4; }
+.nba-watch-arr { color: var(--ink-4); font-size: var(--fs-14); }
+
+@media (max-width: 960px) {
+  .nba-grid { grid-template-columns: 1fr; }
+  .nba-rail { position: static; }
+}
+@media (max-width: 760px) {
+  .nba-hero { padding: 16px 14px; }
+  .nba-hero-title-wrap h1 { font-size: var(--fs-20); }
+  .nba-hero-right { align-items: flex-start; width: 100%; }
+  .nba-games-grid { grid-template-columns: 1fr; padding: 12px; gap: 10px; }
+  .nba-col-hide-sm, .nba-st-abbr { display: none; }
+  .nba-standings-table th, .nba-standings-table td { padding: 8px 6px; font-size: var(--fs-12); }
+}

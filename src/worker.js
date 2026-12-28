@@ -9,6 +9,8 @@ const USERNAME_RE = /^[\p{L}\p{N}_-]+$/u
 
 const ESPN_SITE = 'https://site.web.api.espn.com/apis/site/v2/sports/soccer'
 const ESPN_V2 = 'https://site.web.api.espn.com/apis/v2/sports/soccer'
+const ESPN_NBA_SITE = 'https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba'
+const ESPN_NBA_V2 = 'https://site.web.api.espn.com/apis/v2/sports/basketball/nba'
 const UEFA_STANDINGS = 'https://standings.uefa.com/v1/standings'
 const APIFB_BASE = 'https://v3.football.api-sports.io'
 const SEASON = 2026
@@ -1204,8 +1206,8 @@ function decodeHtmlEntities(str) {
     })
 }
 
-async function fetchSinaNewsList(limit = 20, page = 1) {
-  const upstreamUrl = `${SINA_NEWS_API}?pageid=13&lid=2504&k=&num=${limit}&page=${page}`
+async function fetchSinaNewsList(limit = 20, page = 1, lid = '2504') {
+  const upstreamUrl = `${SINA_NEWS_API}?pageid=13&lid=${lid}&k=&num=${limit}&page=${page}`
   const data = await fetchJsonWithTimeout(upstreamUrl, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -1360,8 +1362,192 @@ async function handleFifaRanking(env, ctx) {
   }
 }
 
+/* ---------- NBA 篮球频道 API（ESPN 赛程比分 + 东西部战绩榜） ---------- */
+const NBA_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+  Accept: 'application/json',
+}
+
+function normalizeNbaScoreboard(data) {
+  const games = []
+  for (const ev of data?.events || []) {
+    const c = ev?.competitions?.[0]
+    if (!c) continue
+    const st = c.status?.type || {}
+    const parseSide = (side) => {
+      if (!side) return null
+      const t = side.team || {}
+      const totalRec = side.records?.find((r) => r.type === 'total') || side.records?.[0]
+      return {
+        id: String(t.id || side.id || ''),
+        abbr: String(t.abbreviation || ''),
+        name: String(t.displayName || ''),
+        short: String(t.shortDisplayName || t.name || ''),
+        logo: t.logo || t.logos?.[0]?.href || '',
+        score: parseScore(side.score),
+        win: Boolean(side.winner),
+        record: String(totalRec?.summary || ''),
+        linescores: (side.linescores || []).map((x) => Number(x.value ?? x.displayValue ?? 0)),
+      }
+    }
+    const home = parseSide(c.competitors?.find((x) => x.homeAway === 'home'))
+    const away = parseSide(c.competitors?.find((x) => x.homeAway === 'away'))
+    if (!home || !away) continue
+    const broadcasts = [...new Set((c.broadcasts || []).flatMap((b) => Array.isArray(b?.names) ? b.names : []).filter(Boolean))]
+    games.push({
+      id: String(ev.id || ''),
+      ko: String(ev.date || ''),
+      name: String(ev.shortName || ev.name || ''),
+      status: String(st.state || 'pre'),
+      clock: String(c.status?.displayClock || ''),
+      period: Number(c.status?.period || 0),
+      statusText: String(st.shortDetail || st.description || ''),
+      venue: String(c.venue?.fullName || ''),
+      broadcasts,
+      home,
+      away,
+    })
+  }
+  return games
+}
+
+async function handleNbaScoreboard(request, env, url, ctx) {
+  const rawDates = (url.searchParams.get('dates') || '').trim()
+  const dates = /^\d{8}$/.test(rawDates) ? rawDates : ''
+  const cache = caches?.default || null
+  const cacheKey = new Request(url.toString(), { method: 'GET' })
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey)
+      if (hit) return hit
+    } catch { /* ignore */ }
+  }
+
+  const kvKey = `nba:sb:${dates || 'current'}`
+  try {
+    const upstreamUrl = `${ESPN_NBA_SITE}/scoreboard${dates ? `?dates=${dates}` : ''}`
+    const data = await fetchJsonWithTimeout(upstreamUrl, { headers: NBA_HEADERS }, 8000)
+    const games = normalizeNbaScoreboard(data)
+    const payload = {
+      ok: true,
+      source: 'espn',
+      dates: dates || null,
+      day: data?.day?.date || null,
+      games,
+      fetchedAt: new Date().toISOString(),
+    }
+    if (env.USERS_KV) {
+      const w = env.USERS_KV.put(kvKey, JSON.stringify(payload), { expirationTtl: 90 }).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(w)
+    }
+    const res = json(payload, 200, { 'Cache-Control': 'public, max-age=45' })
+    if (cache) {
+      const p = cache.put(cacheKey, res.clone()).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(p)
+    }
+    return res
+  } catch (err) {
+    console.error('[nba-scoreboard] failed:', err?.message)
+    const fb = await kvGetJson(env, kvKey)
+    if (fb?.ok) {
+      return json({ ...fb, stale: true }, 200, { 'Cache-Control': 'public, max-age=20' })
+    }
+    return json({ ok: false, degraded: true, error: 'ESPN NBA 赛程暂不可用', games: [] }, 502)
+  }
+}
+
+function normalizeNbaStandings(data) {
+  const east = []
+  const west = []
+  let season = ''
+  for (const child of data?.children || []) {
+    const label = `${child?.name || ''} ${child?.abbreviation || ''}`.toLowerCase()
+    const target = /west/.test(label) ? west : (/east/.test(label) ? east : null)
+    if (!target) continue
+    if (!season && child?.standings?.seasonDisplayName) {
+      season = String(child.standings.seasonDisplayName)
+    }
+    for (const entry of child?.standings?.entries || []) {
+      const t = entry?.team || {}
+      const stats = Array.isArray(entry?.stats) ? entry.stats : []
+      const statObj = (name) => stats.find((s) => s.name === name || s.type === name || s.displayName === name)
+      const statVal = (name) => statObj(name)?.value
+      const statDisp = (name) => statObj(name)?.displayValue
+      const w = Number(statVal('wins') ?? 0)
+      const l = Number(statVal('losses') ?? 0)
+      const pctRaw = statVal('winPercent')
+      const pct = Number.isFinite(Number(pctRaw))
+        ? Number(pctRaw).toFixed(3).replace(/^0/, '')
+        : String(statDisp('winPercent') || '.000')
+      target.push({
+        seed: Number(statVal('playoffSeed') ?? target.length + 1),
+        id: String(t.id || ''),
+        abbr: String(t.abbreviation || ''),
+        name: String(t.displayName || ''),
+        logo: t.logos?.[0]?.href || t.logo || '',
+        w,
+        l,
+        pct,
+        gb: String(statDisp('gamesBehind') ?? '-'),
+        streak: String(statDisp('streak') ?? '-'),
+        l10: String(statDisp('Last Ten Games') ?? statDisp('lastTen') ?? '-'),
+        diff: String(statDisp('pointDifferential') ?? '0'),
+      })
+    }
+  }
+  east.sort((a, b) => a.seed - b.seed)
+  west.sort((a, b) => a.seed - b.seed)
+  return { season, east, west }
+}
+
+async function handleNbaStandings(request, env, url, ctx) {
+  const cache = caches?.default || null
+  const cacheKey = new Request(url.toString(), { method: 'GET' })
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey)
+      if (hit) return hit
+    } catch { /* ignore */ }
+  }
+
+  const kvKey = 'nba:standings:v1'
+  try {
+    const data = await fetchJsonWithTimeout(`${ESPN_NBA_V2}/standings`, { headers: NBA_HEADERS }, 9000)
+    const { season, east, west } = normalizeNbaStandings(data)
+    const payload = {
+      ok: true,
+      source: 'espn',
+      season,
+      east,
+      west,
+      fetchedAt: new Date().toISOString(),
+    }
+    if (env.USERS_KV && (east.length || west.length)) {
+      const w = env.USERS_KV.put(kvKey, JSON.stringify(payload), { expirationTtl: 600 }).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(w)
+    }
+    const res = json(payload, 200, { 'Cache-Control': 'public, max-age=300' })
+    if (cache && (east.length || west.length)) {
+      const p = cache.put(cacheKey, res.clone()).catch(() => {})
+      if (ctx?.waitUntil) ctx.waitUntil(p)
+    }
+    return res
+  } catch (err) {
+    console.error('[nba-standings] failed:', err?.message)
+    const fb = await kvGetJson(env, kvKey)
+    if (fb?.ok && (fb.east?.length || fb.west?.length)) {
+      return json({ ...fb, stale: true }, 200, { 'Cache-Control': 'public, max-age=60' })
+    }
+    return json({ ok: false, degraded: true, error: 'ESPN NBA 战绩榜暂不可用', east: [], west: [] }, 502)
+  }
+}
+
 async function handleNewsList(request, env, url, ctx) {
-  if (url.searchParams.get('cat') === 'transfer') return handleTransferNews(env, ctx)
+  const cat = url.searchParams.get('cat') || ''
+  if (cat === 'transfer') return handleTransferNews(env, ctx)
+  const isNba = cat === 'nba'
+  const lid = isNba ? '2505' : '2504'
+  const sourceLabel = isNba ? '新浪体育 · NBA' : '新浪体育'
   const page = Math.max(1, Math.min(20, parseInt(url.searchParams.get('page') || '1', 10) || 1))
   const limit = Math.max(5, Math.min(30, parseInt(url.searchParams.get('limit') || '20', 10) || 20))
   const cache = caches?.default || null
@@ -1373,13 +1559,14 @@ async function handleNewsList(request, env, url, ctx) {
     } catch { /* ignore */ }
   }
 
-  const kvKey = `news:sina:p${page}:l${limit}`
+  const kvKey = isNba ? `news:sina:nba:p${page}:l${limit}` : `news:sina:p${page}:l${limit}`
   try {
-    const items = await fetchSinaNewsList(limit, page)
+    const items = await fetchSinaNewsList(limit, page, lid)
 
     const payload = {
       ok: true,
-      source: '新浪体育',
+      source: sourceLabel,
+      cat: isNba ? 'nba' : 'football',
       page,
       limit,
       hasMore: items.length >= Math.min(limit, 10) && page < 20,
@@ -1610,6 +1797,12 @@ async function routeApi(request, env, url, ctx) {
   }
   if (url.pathname === '/api/fifa-ranking' && method === 'GET') {
     return handleFifaRanking(env, ctx)
+  }
+  if (url.pathname === '/api/nba/scoreboard' && method === 'GET') {
+    return handleNbaScoreboard(request, env, url, ctx)
+  }
+  if (url.pathname === '/api/nba/standings' && method === 'GET') {
+    return handleNbaStandings(request, env, url, ctx)
   }
 
   if (url.pathname === '/api/me' && method === 'GET') {

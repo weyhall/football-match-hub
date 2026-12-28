@@ -22,7 +22,7 @@
       }catch(e){ d.dataset.theme = 'light'; }
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=46ea2294">
+  <link rel="stylesheet" href="css/style.css?v=d49f0eb9">
 </head>
 <body>
   <header class="topbar">
@@ -42,6 +42,7 @@
 
       <nav class="top-channels" id="topChannels" aria-label="频道快速跳转">
         <button type="button" class="top-chn active" data-jump="fixtures"><span class="chn-lbl">比赛</span></button>
+        <button type="button" class="top-chn top-chn-nba" data-jump="nba"><span class="chn-nba-dot" aria-hidden="true"></span><span class="chn-lbl">NBA</span></button>
         <button type="button" class="top-chn" data-jump="news"><span class="chn-lbl">资讯</span></button>
         <button type="button" class="top-chn" data-jump="transfer"><span class="chn-lbl">转会</span></button>
         <button type="button" class="top-chn" data-jump="standings"><span class="chn-lbl">联赛</span></button>
@@ -183,6 +184,12 @@
 
     <!-- 中栏：Hero 横幅 + 比赛日选择器 + 赛程分组 + 积分榜 -->
     <section class="main-col">
+      <div class="mobile-sport-bar" id="mobileSportBar" role="navigation" aria-label="频道切换">
+        <button type="button" class="sport-pill is-soccer active" data-sport-nav="home">⚽ 足球赛程</button>
+        <button type="button" class="sport-pill is-nba" data-sport-nav="nba">🏀 NBA 频道</button>
+        <button type="button" class="sport-pill is-news" data-sport-nav="news">📰 资讯</button>
+        <button type="button" class="sport-pill is-fifa" data-sport-nav="fifa">🏆 FIFA排名</button>
+      </div>
       <div class="hero-wrap" id="heroWrap">
         <div class="hero-card hero-carousel fm-lift" id="heroCard" role="region" aria-roledescription="carousel" aria-label="焦点赛事轮播">
           <div class="hero-bg" aria-hidden="true"></div>
@@ -364,6 +371,7 @@
           <div class="subpage-tabs" role="tablist" aria-label="资讯频道切换">
             <button type="button" class="subpage-tab active" data-subpage="news" role="tab" aria-selected="true">资讯</button>
             <button type="button" class="subpage-tab" data-subpage="transfer" role="tab" aria-selected="false">转会</button>
+            <button type="button" class="subpage-tab" data-subpage="nba" role="tab" aria-selected="false">NBA</button>
             <button type="button" class="subpage-tab" data-subpage="fifa" role="tab" aria-selected="false">FIFA排名</button>
           </div>
         </div>
@@ -428,6 +436,7 @@
           <div class="subpage-tabs" role="tablist" aria-label="资讯频道切换">
             <button type="button" class="subpage-tab" data-subpage="news" role="tab" aria-selected="false">资讯</button>
             <button type="button" class="subpage-tab" data-subpage="transfer" role="tab" aria-selected="false">转会</button>
+            <button type="button" class="subpage-tab" data-subpage="nba" role="tab" aria-selected="false">NBA</button>
             <button type="button" class="subpage-tab active" data-subpage="fifa" role="tab" aria-selected="true">FIFA排名</button>
           </div>
         </div>
@@ -437,6 +446,155 @@
     <div class="panel fifa-panel">
       <div class="fifa-head-row"><span>排名</span><span>球队</span><span>最近战绩</span><span class="fifa-col-r">积分</span><span class="fifa-col-r">升降</span></div>
       <div id="fifaList" class="fifa-list"><div class="news-skel-row"></div><div class="news-skel-row"></div><div class="news-skel-row"></div></div>
+    </div>
+  </section>
+
+  <!-- NBA 篮球频道视图 -->
+  <section class="news-view nba-view" id="nbaView" aria-label="NBA 篮球频道" hidden>
+    <div class="nba-hero">
+      <div class="nba-hero-arc" aria-hidden="true"></div>
+      <div class="nba-hero-top">
+        <div class="nba-hero-title-wrap">
+          <div class="nba-hero-kicker">🏀 篮球赛事 · NBA CHANNEL</div>
+          <h1>NBA 篮球频道</h1>
+          <p class="nba-hero-sub">实时比分 · 东西部排名 · 中文要闻 · 正版观赛导航</p>
+        </div>
+        <div class="nba-hero-right">
+          <div class="nba-hero-stats" id="nbaHeroStats">加载中…</div>
+          <div class="subpage-tabs nba-subpage-tabs" role="tablist" aria-label="频道切换">
+            <button type="button" class="subpage-tab" data-subpage="news" role="tab" aria-selected="false">资讯</button>
+            <button type="button" class="subpage-tab" data-subpage="transfer" role="tab" aria-selected="false">转会</button>
+            <button type="button" class="subpage-tab active" data-subpage="nba" role="tab" aria-selected="true">NBA</button>
+            <button type="button" class="subpage-tab" data-subpage="fifa" role="tab" aria-selected="false">FIFA排名</button>
+          </div>
+        </div>
+      </div>
+      <div class="nba-hero-controls">
+        <div class="nba-date-btns">
+          <button type="button" class="nba-ctrl-btn" id="nbaPrevDay" aria-label="前一天">‹ 前一天</button>
+          <button type="button" class="nba-ctrl-btn is-today" id="nbaTodayBtn">今日赛程</button>
+          <button type="button" class="nba-ctrl-btn" id="nbaNextDay" aria-label="后一天">后一天 ›</button>
+        </div>
+        <div class="nba-date-right">
+          <input type="date" id="nbaDatePicker" class="nba-date-picker" aria-label="选择 NBA 比赛日期">
+          <button type="button" class="nba-ctrl-btn is-refresh" id="nbaRefreshBtn">刷新</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="nba-grid">
+      <div class="nba-main">
+        <div class="panel nba-games-panel">
+          <div class="panel-head">
+            <div class="head-left">
+              <h2>NBA 赛程与比分</h2>
+            </div>
+            <span class="panel-sub" id="nbaGamesMeta">加载中…</span>
+          </div>
+          <div id="nbaGamesList" class="nba-games-grid">
+            <div class="nba-skel-card"></div>
+            <div class="nba-skel-card"></div>
+            <div class="nba-skel-card"></div>
+            <div class="nba-skel-card"></div>
+          </div>
+        </div>
+
+        <div class="panel nba-standings-panel">
+          <div class="panel-head">
+            <div class="head-left">
+              <h2>联盟战绩榜</h2>
+              <span class="panel-sub" id="nbaStandingsSeason"></span>
+            </div>
+            <div class="nba-conf-tabs" id="nbaConfTabs" role="tablist" aria-label="东西部切换">
+              <button type="button" class="nba-conf-tab active" data-nba-conf="west" role="tab" aria-selected="true">西部联盟</button>
+              <button type="button" class="nba-conf-tab" data-nba-conf="east" role="tab" aria-selected="false">东部联盟</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="nba-standings-table" id="nbaStandingsTable">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>球队</th>
+                  <th>胜-负</th>
+                  <th>胜率</th>
+                  <th>胜差</th>
+                  <th class="nba-col-hide-sm">近10</th>
+                  <th>连胜</th>
+                  <th class="nba-col-hide-sm">净胜</th>
+                </tr>
+              </thead>
+              <tbody id="nbaStandingsBody">
+                <tr><td colspan="8" class="nba-empty-cell">战绩榜加载中…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="nba-standings-legend">
+            <span class="legend-item"><span class="nba-swatch is-playoff"></span>前 6 名直通季后赛</span>
+            <span class="legend-item"><span class="nba-swatch is-playin"></span>7–10 名附加赛区</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="nba-rail">
+        <div class="panel nba-news-panel">
+          <div class="panel-head">
+            <div class="head-left">
+              <h2>NBA 要闻</h2>
+            </div>
+            <button type="button" class="side-more-btn" id="nbaNewsRefresh">刷新</button>
+          </div>
+          <div id="nbaNewsList" class="nba-news-list">
+            <div class="news-skel-mini"></div>
+            <div class="news-skel-mini"></div>
+            <div class="news-skel-mini"></div>
+            <div class="news-skel-mini"></div>
+          </div>
+        </div>
+
+        <div class="panel nba-watch-panel">
+          <div class="panel-head">
+            <div class="head-left">
+              <h2>NBA 观赛指南</h2>
+            </div>
+            <span class="panel-sub">官方入口</span>
+          </div>
+          <div class="nba-watch-list">
+            <a class="nba-watch-card is-tencent" href="https://sports.qq.com/nba/" target="_blank" rel="noopener noreferrer">
+              <span class="nba-watch-ico" aria-hidden="true">🐧</span>
+              <div class="nba-watch-body">
+                <div class="nba-watch-name">腾讯体育 <span class="nba-watch-tag">中国大陆</span></div>
+                <div class="nba-watch-desc">NBA 中国数字媒体独家合作伙伴，高清直播与多路中文解说。</div>
+              </div>
+              <span class="nba-watch-arr" aria-hidden="true">↗</span>
+            </a>
+            <a class="nba-watch-card is-migu" href="https://www.miguvideo.com/" target="_blank" rel="noopener noreferrer">
+              <span class="nba-watch-ico" aria-hidden="true">📺</span>
+              <div class="nba-watch-body">
+                <div class="nba-watch-name">咪咕视频 <span class="nba-watch-tag">精选场次</span></div>
+                <div class="nba-watch-desc">部分焦点比赛同步直播、集锦回放与专题节目。</div>
+              </div>
+              <span class="nba-watch-arr" aria-hidden="true">↗</span>
+            </a>
+            <a class="nba-watch-card is-cctv" href="https://tv.cctv.com/live/cctv5/" target="_blank" rel="noopener noreferrer">
+              <span class="nba-watch-ico" aria-hidden="true">📡</span>
+              <div class="nba-watch-body">
+                <div class="nba-watch-name">CCTV5 体育频道 <span class="nba-watch-tag">免费电视</span></div>
+                <div class="nba-watch-desc">每周精选免费电视直播，具体场次以央视节目单为准。</div>
+              </div>
+              <span class="nba-watch-arr" aria-hidden="true">↗</span>
+            </a>
+            <a class="nba-watch-card is-lp" href="https://www.nba.com/watch/league-pass" target="_blank" rel="noopener noreferrer">
+              <span class="nba-watch-ico" aria-hidden="true">🏀</span>
+              <div class="nba-watch-body">
+                <div class="nba-watch-name">NBA League Pass <span class="nba-watch-tag">全球官方</span></div>
+                <div class="nba-watch-desc">海外/全美原声直播、多机位与无广告全场回看。</div>
+              </div>
+              <span class="nba-watch-arr" aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+      </aside>
     </div>
   </section>
 
@@ -663,6 +821,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="js/tma.js?v=efecf059"></script>
-  <script src="js/app.js?v=e1a1559c"></script>
+  <script src="js/app.js?v=2dd676d9"></script>
 </body>
 </html>
