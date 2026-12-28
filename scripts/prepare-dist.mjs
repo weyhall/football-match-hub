@@ -103,7 +103,7 @@ const headers = `/*
   Cache-Control: public, max-age=31536000, immutable
 
 /data/*
-  Cache-Control: public, max-age=300
+  Cache-Control: public, max-age=0, s-maxage=60, must-revalidate
 `;
 writeFileSync(join(dist, '_headers'), headers, 'utf8');
 

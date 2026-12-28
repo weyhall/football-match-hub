@@ -3,6 +3,7 @@
   'use strict'
 
   const ESPN_SITE = 'https://site.web.api.espn.com/apis/site/v2/sports/soccer'
+  const ESPN_V2 = 'https://site.web.api.espn.com/apis/v2/sports/soccer'
   const STORAGE_THEME = 'fmh_theme'
   const STORAGE_TZ = 'fmh_tz'
   const STORAGE_REGION = 'fmh_watch_region'
@@ -1491,6 +1492,7 @@
         pushRec(f.away.id, f.away.score, f.home.score, f.home.name, f.ko)
       }
       for (const [teamId, arr] of perTeam.entries()) {
+        arr.sort((a, b) => String(a.ko || '').localeCompare(String(b.ko || '')))
         idx.forms.set(`${l.code}:${teamId}`, arr.slice(-5))
       }
     }
@@ -3339,6 +3341,33 @@
     }).filter(Boolean)
   }
 
+  function parseDirectEspnStandings(data) {
+    const entries = data?.children?.[0]?.standings?.entries || []
+    return entries.map((e, i) => {
+      const stats = Array.isArray(e?.stats) ? e.stats : []
+      const stat = (n) => stats.find((s) => s.name === n)?.value
+      const statDisp = (n) => stats.find((s) => s.name === n)?.displayValue
+      const t = e?.team || {}
+      return {
+        rank: Number(stat('rank') || i + 1),
+        team: {
+          id: String(t.id || ''),
+          en: String(t.displayName || ''),
+          abbr: String(t.abbreviation || ''),
+          logo: t.logos?.[0]?.href || t.logo || null,
+        },
+        played: Number(stat('gamesPlayed') || 0),
+        w: Number(stat('wins') || 0),
+        d: Number(stat('ties') || 0),
+        l: Number(stat('losses') || 0),
+        gf: Number(stat('pointsFor') || 0),
+        ga: Number(stat('pointsAgainst') || 0),
+        gd: String(statDisp('pointDifferential') ?? '0'),
+        pts: Number(stat('points') || 0),
+      }
+    }).sort((a, b) => a.rank - b.rank)
+  }
+
   const FALLBACK_NAME_ALIAS = {
     // 欧冠 UEFA 官方缩写 -> ESPN 英文全名
     paris: 'paris saint-germain',
@@ -3465,8 +3494,19 @@
       }
 
       const singleLeague = state.league !== 'all' && state.league !== 'fav' ? getLeague() : null
+      const fetchLiveStandings = async (code) => {
+        const workerSt = await fetchJson(`/api/live/standings?league=${encodeURIComponent(code)}`).catch(() => null)
+        if (workerSt?.ok && !workerSt.degraded && Array.isArray(workerSt.standings) && workerSt.standings.length) {
+          return { code, ok: true, source: workerSt.source || 'espn', standings: workerSt.standings }
+        }
+        const directRaw = await fetchJson(`${ESPN_V2}/${encodeURIComponent(code)}/standings`)
+        const standings = parseDirectEspnStandings(directRaw)
+        if (!standings.length) throw new Error('empty standings')
+        return { code, ok: true, source: 'espn', standings }
+      }
+      const needAllStandings = !singleLeague && (!state.liveAt || manual)
       const baseTokenList = dateTokens.split(',').filter(Boolean)
-      const [sbResults, stResult] = await Promise.all([
+      const [sbResults, stResults] = await Promise.all([
         Promise.allSettled(
           targetLeagues.map(async (l) => {
             const leagueTokens = collectLeagueDateTokens(l, baseTokenList)
@@ -3496,8 +3536,10 @@
           }),
         ),
         singleLeague
-          ? fetchJson(`/api/live/standings?league=${encodeURIComponent(singleLeague.code)}`).catch(() => null)
-          : Promise.resolve(null),
+          ? Promise.allSettled([fetchLiveStandings(singleLeague.code)])
+          : (needAllStandings
+              ? Promise.allSettled(targetLeagues.map((l) => fetchLiveStandings(l.code)))
+              : Promise.resolve([])),
       ])
       if (seq !== refreshSeq) return
 
@@ -3550,11 +3592,18 @@
         l.fixtures = [...byId.values()].sort((a, b) => a.ko.localeCompare(b.ko))
       }
 
-      if (singleLeague && stResult?.ok && Array.isArray(stResult.standings) && stResult.standings.length) {
+      let standingsUpdated = false
+      for (const sr of stResults) {
+        if (sr.status !== 'fulfilled') continue
+        const stData = sr.value
+        if (!stData?.ok || !Array.isArray(stData.standings) || !stData.standings.length) continue
+        const targetLg = getLeague(stData.code)
+        if (!targetLg) continue
         succeeded = true
         anyFreshLive = true
-        if (!liveSource && stResult.source) liveSource = stResult.source
-        singleLeague.standings = mergeLiveStandings(singleLeague, stResult.standings)
+        standingsUpdated = true
+        if (!liveSource && stData.source) liveSource = stData.source
+        targetLg.standings = mergeLiveStandings(targetLg, stData.standings)
       }
 
       if (succeeded) {
@@ -3570,7 +3619,7 @@
         state.silentRender = !manual && !firstLiveFetch
         try {
           renderFixtures()
-          if (state.league !== 'all') renderStandings()
+          if (state.league !== 'all' || standingsUpdated) renderStandings()
         } finally {
           state.silentRender = false
         }
@@ -5390,12 +5439,12 @@
 
     try {
       const [liteRes] = await Promise.all([
-        fetch('data/snapshot-lite.json').catch(() => null),
+        fetch('data/snapshot-lite.json', { cache: 'no-cache' }).catch(() => null),
         loadAuthSession(),
       ])
       let res = liteRes
       if (!res || !res.ok) {
-        res = await fetch('data/snapshot.json')
+        res = await fetch('data/snapshot.json', { cache: 'no-cache' })
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       state.snapshot = await res.json()

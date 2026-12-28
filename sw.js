@@ -69,7 +69,7 @@ self.addEventListener('fetch', (event) => {
   const isData = url.pathname.startsWith('/data/')
   if (isHtml || isData) {
     event.respondWith(
-      fetch(req)
+      fetch(isData ? new Request(req, { cache: 'no-cache' }) : req)
         .then((res) => {
           if (res.ok) {
             const copy = res.clone()

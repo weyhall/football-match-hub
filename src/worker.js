@@ -308,6 +308,8 @@ function etagMatches(inm, etag) {
   return false
 }
 
+const DATA_CACHE_CONTROL = 'public, max-age=0, s-maxage=60, must-revalidate'
+
 /* ---------- R2 静态数据托管（含 Cloudflare Edge Cache） ---------- */
 async function serveDataFromR2(request, env, key, ctx) {
   if (!env.DATA_R2) return env.ASSETS.fetch(request)
@@ -326,7 +328,7 @@ async function serveDataFromR2(request, env, key, ctx) {
             status: 304,
             headers: {
               ETag: etag,
-              'Cache-Control': cached.headers.get('Cache-Control') || 'public, max-age=300',
+              'Cache-Control': cached.headers.get('Cache-Control') || DATA_CACHE_CONTROL,
               'X-Storage-Source': 'r2-edge',
             },
           })
@@ -349,7 +351,7 @@ async function serveDataFromR2(request, env, key, ctx) {
         status: 304,
         headers: {
           ...(etag ? { ETag: etag } : {}),
-          'Cache-Control': 'public, max-age=300',
+          'Cache-Control': DATA_CACHE_CONTROL,
           'X-Storage-Source': 'r2',
         },
       })
@@ -360,7 +362,7 @@ async function serveDataFromR2(request, env, key, ctx) {
         status: 304,
         headers: {
           ETag: etag,
-          'Cache-Control': 'public, max-age=300',
+          'Cache-Control': DATA_CACHE_CONTROL,
           'X-Storage-Source': 'r2',
         },
       })
@@ -369,7 +371,7 @@ async function serveDataFromR2(request, env, key, ctx) {
     obj.writeHttpMetadata(headers)
     headers.set('Content-Type', 'application/json; charset=utf-8')
     if (etag) headers.set('ETag', etag)
-    headers.set('Cache-Control', 'public, max-age=300')
+    headers.set('Cache-Control', DATA_CACHE_CONTROL)
     headers.set('X-Storage-Source', 'r2')
     const res = new Response(obj.body, { status: 200, headers })
     if (cache && cacheKey) {
