@@ -369,6 +369,7 @@
       loadingStandings: false,
       loadingNews: false,
       loadedOnce: false,
+      updatedAt: null,
       gamesError: null,
       standingsError: null,
       newsError: null,
@@ -420,6 +421,8 @@
   let searchTimer = null
   let livePollTimer = null
   const LIVE_POLL_MS = 60 * 1000
+  let nbaPollTimer = null
+  const NBA_POLL_MS = 30 * 1000
   const rosterLoaded = new Set()
   const rosterPending = new Map()
   let playerZhPromise = null
@@ -3912,7 +3915,10 @@
         loadNbaNews()
       } else {
         renderNbaView()
+        loadNbaScoreboard(state.nba.date, { silent: true })
       }
+    } else {
+      stopNbaPoll()
     }
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -4021,34 +4027,93 @@
     return { season, east, west }
   }
 
-  async function loadNbaScoreboard(isoDate) {
+  function stopNbaPoll() {
+    if (nbaPollTimer) {
+      clearTimeout(nbaPollTimer)
+      nbaPollTimer = null
+    }
+  }
+
+  function scheduleNbaPoll() {
+    stopNbaPoll()
+    if (state.page !== 'nba' || document.hidden) return
+    const now = Date.now()
+    const isToday = state.nba.date === todayInTz(state.tz)
+    const hasActive = (state.nba.games || []).some((g) => {
+      if (g.status === 'in') return true
+      if (g.status === 'pre' && g.ko) {
+        const diff = new Date(g.ko).getTime() - now
+        return diff <= 15 * 60 * 1000 && diff >= -3 * 3600 * 1000
+      }
+      return false
+    })
+    if (!isToday && !hasActive) return
+    nbaPollTimer = setTimeout(() => {
+      if (state.page === 'nba' && !document.hidden) {
+        loadNbaScoreboard(state.nba.date, { silent: true })
+      }
+    }, NBA_POLL_MS)
+  }
+
+  function getEspnNbaDateCandidates(targetIso) {
+    // ESPN NBA ?dates=YYYYMMDD 按美东时间（ET）分日；
+    // 北京时间当天上午的比赛在美东通常属于前一日（dates=前一天）。
+    if (String(state.tz || '').startsWith('America/')) return [targetIso]
+    return [shiftIsoDate(targetIso, -1), targetIso]
+  }
+
+  async function fetchNbaScoreboardForEtDate(isoDate) {
+    const ymd = isoDate.replace(/-/g, '')
+    try {
+      const res = await fetch(`${ESPN_NBA_SITE}/scoreboard?dates=${ymd}`, { cache: 'no-cache' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const raw = await res.json()
+      return normalizeClientNbaGames(raw)
+    } catch {
+      const res2 = await fetch(`/api/nba/scoreboard?dates=${ymd}`, { cache: 'no-cache' })
+      const data = await res2.json().catch(() => null)
+      if (res2.ok && data?.ok && Array.isArray(data.games)) return data.games
+      throw new Error(data?.error || `HTTP ${res2.status}`)
+    }
+  }
+
+  async function loadNbaScoreboard(isoDate, { silent = false } = {}) {
     const targetIso = /^\d{4}-\d{2}-\d{2}$/.test(isoDate || '') ? isoDate : todayInTz(state.tz)
     state.nba.date = targetIso
     if (els.nbaDatePicker) els.nbaDatePicker.value = targetIso
-    state.nba.loadingGames = true
-    state.nba.gamesError = null
-    renderNbaGames()
-    const ymd = targetIso.replace(/-/g, '')
+    if (!silent) {
+      state.nba.loadingGames = true
+      state.nba.gamesError = null
+      renderNbaGames()
+    }
     try {
-      let games = null
-      try {
-        const res = await fetch(`/api/nba/scoreboard?dates=${ymd}`, { cache: 'no-cache' })
-        const data = await res.json().catch(() => null)
-        if (res.ok && data?.ok && Array.isArray(data.games)) games = data.games
-      } catch { /* Worker 失败时回退直连 ESPN */ }
-      if (!games) {
-        const res2 = await fetch(`${ESPN_NBA_SITE}/scoreboard?dates=${ymd}`, { cache: 'no-cache' })
-        if (!res2.ok) throw new Error(`HTTP ${res2.status}`)
-        const raw = await res2.json()
-        games = normalizeClientNbaGames(raw)
+      const candidates = getEspnNbaDateCandidates(targetIso)
+      const results = await Promise.allSettled(candidates.map((d) => fetchNbaScoreboardForEtDate(d)))
+      const fulfilled = results.filter((r) => r.status === 'fulfilled')
+      if (!fulfilled.length) {
+        const firstErr = results.find((r) => r.status === 'rejected')?.reason
+        throw firstErr || new Error('NBA 赛程加载失败')
       }
+      const byId = new Map()
+      for (const r of fulfilled) {
+        for (const g of r.value || []) {
+          if (g?.id) byId.set(g.id, g)
+        }
+      }
+      // 严格按用户当前所选时区的自然日过滤，避免跨时区错位一天
+      const games = [...byId.values()].filter((g) => !g.ko || dateInTz(g.ko, state.tz) === targetIso)
       state.nba.games = games
+      state.nba.gamesError = null
+      state.nba.updatedAt = new Date()
     } catch (err) {
-      state.nba.games = []
-      state.nba.gamesError = err?.message || 'NBA 赛程加载失败'
+      if (!silent || !state.nba.games.length) {
+        state.nba.games = []
+        state.nba.gamesError = err?.message || 'NBA 赛程加载失败'
+      }
     } finally {
       state.nba.loadingGames = false
       renderNbaGames()
+      scheduleNbaPoll()
     }
   }
 
@@ -4059,18 +4124,20 @@
     try {
       let result = null
       try {
-        const res = await fetch('/api/nba/standings', { cache: 'no-cache' })
-        const data = await res.json().catch(() => null)
-        if (res.ok && data?.ok && (data.east?.length || data.west?.length)) {
+        const res = await fetch(`${ESPN_NBA_V2}/standings`, { cache: 'no-cache' })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const raw = await res.json()
+        const parsed = normalizeClientNbaStandings(raw)
+        if (parsed.east?.length || parsed.west?.length) result = parsed
+      } catch { /* 直连失败时回退 Worker 缓存 */ }
+      if (!result) {
+        const res2 = await fetch('/api/nba/standings', { cache: 'no-cache' })
+        const data = await res2.json().catch(() => null)
+        if (res2.ok && data?.ok && (data.east?.length || data.west?.length)) {
           result = { season: data.season || '', east: data.east || [], west: data.west || [] }
         }
-      } catch { /* Worker 失败时回退直连 ESPN */ }
-      if (!result) {
-        const res2 = await fetch(`${ESPN_NBA_V2}/standings`, { cache: 'no-cache' })
-        if (!res2.ok) throw new Error(`HTTP ${res2.status}`)
-        const raw = await res2.json()
-        result = normalizeClientNbaStandings(raw)
       }
+      if (!result) throw new Error('NBA 战绩榜暂不可用')
       state.nba.standings = result
     } catch (err) {
       state.nba.standingsError = err?.message || 'NBA 战绩榜加载失败'
@@ -4109,9 +4176,14 @@
       }
     }
     if (els.nbaGamesMeta) {
-      els.nbaGamesMeta.textContent = state.nba.loadingGames
-        ? '同步中…'
-        : `${state.nba.date || ''} · ${games.length} 场比赛`
+      if (state.nba.loadingGames) {
+        els.nbaGamesMeta.textContent = '同步中…'
+      } else {
+        const parts = [state.nba.date || '', `${games.length} 场比赛`]
+        if (liveCount > 0) parts.push(`直播中 ${liveCount} 场`)
+        if (state.nba.updatedAt) parts.push(`${fmtTime(state.nba.updatedAt.toISOString(), state.tz)} 同步`)
+        els.nbaGamesMeta.textContent = parts.filter(Boolean).join(' · ')
+      }
     }
 
     if (state.nba.loadingGames && !games.length) {
@@ -4142,8 +4214,16 @@
       const timeStr = g.ko ? fmtTime(g.ko, state.tz) : ''
       let badgeHtml = ''
       if (isLive) {
-        const periodLabel = g.period > 4 ? `OT${g.period - 4}` : (g.period ? `Q${g.period}` : 'LIVE')
-        badgeHtml = `<span class="nba-badge is-live"><span class="status-dot"></span>${esc(periodLabel)} ${esc(g.clock || '')}</span>`
+        let liveLabel
+        if (/halftime/i.test(g.statusText)) {
+          liveLabel = '中场休息'
+        } else if (/end of/i.test(g.statusText)) {
+          liveLabel = g.period > 4 ? `加时${g.period - 4}完` : `第${g.period}节完`
+        } else {
+          const pTxt = g.period > 4 ? `加时${g.period - 4}` : (g.period ? `第${g.period}节` : '直播中')
+          liveLabel = `${pTxt}${g.clock ? ` ${g.clock}` : ''}`
+        }
+        badgeHtml = `<span class="nba-badge is-live"><span class="status-dot"></span>${esc(liveLabel)}</span>`
       } else if (isPost) {
         badgeHtml = `<span class="nba-badge is-post">${esc(/ot/i.test(g.statusText) ? '完场(加时)' : '已完场')}</span>`
       } else {
@@ -5143,7 +5223,10 @@
       renderTabs()
       renderFixtures()
       if (state.drawer.open && state.drawer.tab === 'schedule') renderDrawerContent()
-      if (state.page === 'nba') renderNbaGames()
+      if (state.page === 'nba') {
+        state.nba.date = todayInTz(state.tz)
+        loadNbaScoreboard(state.nba.date)
+      }
       updateBadge()
     })
     els.refreshBtn.addEventListener('click', () => tryLiveRefresh(true))
@@ -5335,6 +5418,7 @@
       if (document.visibilityState === 'hidden') {
         clearTimeout(livePollTimer)
         livePollTimer = null
+        stopNbaPoll()
         stopHeroAutoplay()
       } else {
         startHeroAutoplay()
@@ -5342,6 +5426,11 @@
           const stale = !state.liveAt || (Date.now() - state.liveAt.getTime() >= LIVE_POLL_MS)
           if (stale) tryLiveRefresh(false)
           else scheduleLivePoll()
+        }
+        if (state.page === 'nba') {
+          const nbaStale = !state.nba.updatedAt || (Date.now() - state.nba.updatedAt.getTime() >= NBA_POLL_MS)
+          if (nbaStale) loadNbaScoreboard(state.nba.date, { silent: true })
+          else scheduleNbaPoll()
         }
       }
     })
